@@ -46,6 +46,9 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
 
   useEscapeKey(onClose);
 
+  // A board stays a board: its cards have no place in a task list.
+  const isBoard = list?.list_type === 'board';
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -56,10 +59,12 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
         body: JSON.stringify({
           name: formData.name,
           description: formData.description,
+          clear: list.description && !formData.description.trim() ? ['description'] : [],
           icon: formData.icon || formData.name.charAt(0).toUpperCase(),
           color: formData.color,
           list_type: formData.listType,
-          visibility: formData.listType === 'board' ? formData.visibility : undefined,
+          // Only the owner may send this, so an admin's save must leave it out.
+          visibility: isBoard && isListOwner(list) ? formData.visibility : undefined,
           reset_enabled: formData.resetEnabled,
           reset_time: formData.resetTime,
           reset_days: formData.resetDays,
@@ -129,17 +134,19 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
             </div>
           </div>
 
-          <div className="form-group">
-            <label>List Type</label>
-            <select
-              value={formData.listType}
-              onChange={e => setFormData({...formData, listType: e.target.value})}
-            >
-              <option value="recurring">Recurring Tasks (reset daily)</option>
-              <option value="completion">Completion List (check off once)</option>
-            </select>
-            <small>Recurring tasks reset daily, completion lists stay checked when done</small>
-          </div>
+          {!isBoard && (
+            <div className="form-group">
+              <label>List Type</label>
+              <select
+                value={formData.listType}
+                onChange={e => setFormData({...formData, listType: e.target.value})}
+              >
+                <option value="recurring">Recurring Tasks (reset daily)</option>
+                <option value="completion">Completion List (check off once)</option>
+              </select>
+              <small>Recurring tasks reset daily, completion lists stay checked when done</small>
+            </div>
+          )}
 
           {formData.listType === 'recurring' && (
             <React.Fragment>
@@ -207,7 +214,7 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
             </React.Fragment>
           )}
           
-          {formData.listType === 'board' && (
+          {isBoard && isListOwner(list) && (
             <div className="form-group">
               <label>Visibility</label>
               <select
