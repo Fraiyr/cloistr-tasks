@@ -21,7 +21,7 @@ function CommentAuthor({ comment, myPubkey }) {
   );
 }
 
-function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, user, onClose, onCardUpdated }) {
+function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, user, onClose, onCardUpdated, onLinksChanged }) {
   const [title, setTitle] = useState(card.title);
   const [description, setDescription] = useState(card.description || '');
   const [priority, setPriority] = useState(card.priority || 3);
@@ -594,7 +594,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
           )}
         </div>
 
-        <CardLinks cardId={card.id} canWrite={canWrite} apiCall={apiCall} onChanged={onCardUpdated} />
+        <CardLinks cardId={card.id} canWrite={canWrite} apiCall={apiCall} onChanged={onLinksChanged} />
 
         {/* Save / Delete actions */}
         {canWrite && (

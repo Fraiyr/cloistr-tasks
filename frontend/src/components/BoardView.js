@@ -841,6 +841,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
           apiCall={apiCall}
           user={user}
           onClose={() => setSelectedCard(null)}
+          onLinksChanged={loadBoard}
           onCardUpdated={() => {
             setSelectedCard(null);
             loadBoard();
