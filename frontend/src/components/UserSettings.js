@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useThemeOptional } from '@cloistr/ui';
 import {
   isPushSupported,
   getPermissionState,
@@ -19,7 +20,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
   const [localSettings, setLocalSettings] = useState({
     previewTaskCount: 5,
     showCompletedInPreview: true,
-    theme: 'system',
     resetEnabled: true,
     resetTime: '06:00',
     resetTimezone: 'UTC',
@@ -27,6 +27,11 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
     customResetDays: [],
     ...userSettings
   });
+  // The theme belongs to the whole suite: ThemeProvider applies it, and shares it
+  // with every Cloistr app. Tasks used to apply its own copy over the top, which
+  // left the page light when Dark was chosen on a light system.
+  const suite = useThemeOptional();
+  const [theme, setTheme] = useState(suite?.theme || 'system');
   const [loading, setLoading] = useState(false);
   const [icalToken, setIcalToken] = useState(null);
   const [icalLoading, setIcalLoading] = useState(false);
@@ -85,7 +90,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
         body: JSON.stringify({
           preview_task_count: localSettings.previewTaskCount,
           show_completed_in_preview: localSettings.showCompletedInPreview,
-          theme: localSettings.theme,
+          theme,
           reset_enabled: localSettings.resetEnabled,
           reset_time: localSettings.resetTime,
           reset_timezone: localSettings.resetTimezone,
@@ -95,6 +100,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
       });
       
       if (response.ok) {
+        if (suite && theme !== suite.theme) suite.setTheme(theme);
         setUserSettings(localSettings);
         onSettingsUpdate();
         onClose();
@@ -213,10 +219,11 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
           <div className="settings-section">
             <h3>Appearance</h3>
             <div className="form-group">
-              <label>Theme</label>
+              <label htmlFor="theme">Theme</label>
               <select 
-                value={localSettings.theme} 
-                onChange={(e) => setLocalSettings({...localSettings, theme: e.target.value})}
+                id="theme"
+                value={theme}
+                onChange={(e) => setTheme(e.target.value)}
               >
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
