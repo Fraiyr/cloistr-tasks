@@ -56,9 +56,9 @@ wires them; the fleet's own board tooling.
 
 | R | Requirement | Test | Live |
 |---|---|---|---|
-| R1 | WHEN a visitor is signed out THE SYSTEM SHALL show the sign-in screen with the shared Cloistr header. | FE:authGate.test.js › settled and signed out lands on the login screen | pending |
+| R1 | WHEN a visitor is signed out THE SYSTEM SHALL show the sign-in screen with the shared Cloistr header. | FE:authGate.test.js › settled and signed out lands on the login screen | PASS |
 | R2 | A user can sign in with a browser extension (NIP-07), a remote signer (NIP-46 bunker) or a Cloistr username and password. | PARTIAL: INT:auth-challenge-timezone.test.js covers challenge and verify; no test drives any of the three sign-in paths | pending |
-| R3 | WHEN a signed-in user reloads or arrives from another Cloistr app THE SYSTEM SHALL keep them signed in without flashing the sign-in screen. | PARTIAL: FE:authGate.test.js › NEVER shows the login screen while an automatic signer auth is in flight; token restore itself untested | pending |
+| R3 | WHEN a signed-in user reloads or arrives from another Cloistr app THE SYSTEM SHALL keep them signed in without flashing the sign-in screen. | PARTIAL: FE:authGate.test.js › NEVER shows the login screen while an automatic signer auth is in flight; token restore itself untested | PASS (reload keeps the session) |
 | R4 | WHEN the signer cannot be reached during sign-in THE SYSTEM SHALL show a recovery screen with a retry, not the sign-in prompt. | FE:authGate.test.js › a settled signing failure offers recovery; FE:signerResilience.test.js | pending |
 | R5 | WHEN the user switches their active key THE SYSTEM SHALL sign in as that identity and clear the previous identity's lists. | FE:authenticatedApp.test.js › identity-scoped refresh on key switch | pending |
 | R6 | WHEN a session token is near expiry THE SYSTEM SHALL renew it without signing the user out. | GAP (POST /api/auth/refresh untested) | pending |
@@ -69,13 +69,13 @@ wires them; the fleet's own board tooling.
 | R | Requirement | Test | Live |
 |---|---|---|---|
 | R8 | The dashboard shows each list the user owns or has been given as a card with a preview of its tasks. | PARTIAL: FE:authenticatedApp.test.js › getTaskPreviewForList; GET /api/lists happy path untested | pending |
-| R9 | A user can create a list with a name, description, emoji icon and colour, and it appears on the dashboard. | PARTIAL: FE:addListModal.test.js checks the form source only; no save round trip | pending |
+| R9 | A user can create a list with a name, description, emoji icon and colour, and it appears on the dashboard. | PARTIAL: FE:addListModal.test.js checks the form source only; no save round trip | PASS (created, 201, shown on the dashboard) |
 | R10 | A user can choose a list type (recurring, completion, board) and a reset schedule (time; every day, weekdays, weekends or chosen days), and it is saved. | PARTIAL: FE:addListModal.test.js › list type options; save untested | pending |
 | R11 | A user can edit a list's details and delete a list; deleting removes its tasks. | GAP (DELETE /api/lists/:listId and EditListModal untested) | pending |
-| R12 | A user can add a task with a description to a list. | PARTIAL: tasks are created only as setup in INT:templateReorder.test.js | pending |
-| R13 | A user can edit or delete a task. | PARTIAL: INT:template-update-blank-fields.test.js covers edit; delete untested | pending |
-| R14 | WHEN a user ticks a task THE SYSTEM SHALL record it done for today, and unticking undoes that; the state survives a reload. | INT:daily-reset.test.js › ticking records today as done, unticking undoes it, and both survive a reload (MR !129) | pending |
-| R15 | WHEN a recurring list's reset time passes THE SYSTEM SHALL bring its tasks back unticked; "Create today's tasks" in Settings does it at once. | INT:daily-reset.test.js › a recurring list starts a new day without anyone pressing a button (MR !129). Until !129 ships, lists load empty each new day. PARTIAL: the reset time and timezone settings are ignored (the day changes at midnight UTC); the Settings button is untested | pending |
+| R12 | A user can add a task with a description to a list. | PARTIAL: tasks are created only as setup in INT:templateReorder.test.js | PASS |
+| R13 | A user can edit or delete a task. | PARTIAL: INT:template-update-blank-fields.test.js covers edit; delete untested | PARTIAL: edit PASS; delete NOT CHECKED |
+| R14 | WHEN a user ticks a task THE SYSTEM SHALL record it done for today, and unticking undoes that; the state survives a reload. | INT:daily-reset.test.js › ticking records today as done, unticking undoes it, and both survive a reload (MR !129) | PASS (ticked, still ticked after a reload) |
+| R15 | WHEN a recurring list's reset time passes THE SYSTEM SHALL bring its tasks back unticked; "Create today's tasks" in Settings does it at once. | INT:daily-reset.test.js › a recurring list starts a new day without anyone pressing a button (MR !129); INT:day-start.test.js (reset time, timezone, daylight saving; MR !131). !131 removes the "Create today's tasks" button, which is no longer needed | NOT CHECKED (fixes not deployed) |
 | R16 | A completion-type list does not bring back tasks already finished when it resets. | INT:daily-reset.test.js › a task finished on an earlier day does not come back (MR !129) | pending |
 | R17 | A task can have priority low, medium or high; a badge shows it and the list sorts by it. | PARTIAL: priority helper only | pending |
 | R18 | A task can have a due date; its chip turns orange within 3 days and red when overdue. | FE:taskItem.test.js › formatDueDate | pending |
@@ -121,22 +121,22 @@ wires them; the fleet's own board tooling.
 
 | R | Requirement | Test | Live |
 |---|---|---|---|
-| R46 | Settings for theme, tasks in previews, show completed, reset schedule and timezone are saved and applied after a reload. | PARTIAL: FE:authenticatedApp.test.js › theme application; PUT /api/user/settings untested | pending |
+| R46 | Settings for theme, tasks in previews, show completed, reset schedule and timezone are saved and applied after a reload. | INT:user-settings.test.js; FE:userSettings.test.js (MR !130, !131) | NOT CHECKED (fixes not deployed) |
 | R47 | A user can export all their data as JSON and import it back, adding to what is there. | PARTIAL: INT:data-export-import.test.js; Settings buttons untested | pending |
 | R47a | Because boards stay in Tasks' database, "you own your data" is met by export: the export holds everything a person would need to rebuild their boards and lists elsewhere, in a documented open format. Today it omits card comments, who a board is shared with and at what level, who opened each card, and boards the person is a member of but does not own; task history is cut at 10,000 rows with no notice. | GAP (only lists, tasks, labels, columns, cards, tags and checklists are exported; no format document) | pending |
 | R47b | An import of an export restores everything R47a exports, including comments and card openers, without touching what is already there. | PARTIAL: INT:data-export-import.test.js round-trips lists, templates and cards; comments are not exported, so cannot be restored | pending |
 | R48 | A user can generate a private calendar (iCal) link of dated tasks and cards, and revoke it, after which the link stops working. | PARTIAL: INT:ical-feed.test.js; Settings UI untested | pending |
 | R49 | A user can turn on browser push and is alerted on card and comment activity on shared boards. | PARTIAL: INT:push-subscriptions.test.js; BE:notify.test.js; Settings toggle untested | pending |
-| R50 | Settings shows no option for a feature that does not work (email notifications, generic browser notifications). | GAP | pending |
+| R50 | Settings shows no option for a feature that does not work (email notifications, generic browser notifications). | FE:userSettings.test.js › no switch is offered for something that does not exist (MR !130) | FAIL on the live build; fixed in MR !130 |
 
 ### Usability
 
 | R | Requirement | Test | Live |
 |---|---|---|---|
-| R51 | At 390 px wide every screen fits with no sideways scrolling, forms stack, and buttons are at least 44 px tall. | GAP | pending |
-| R52 | At 1400 px wide the dashboard and boards use the width (no single narrow column). | GAP | pending |
-| R53 | An empty list, an empty board and an empty dashboard each say what to do next, and look different from loading. | PARTIAL: FE:boardView.test.js › empty state (source) | pending |
-| R54 | WHEN the server cannot be reached THE SYSTEM SHALL say so in plain words with a retry, distinct from empty and from loading. | PARTIAL: FE:boardView.test.js › shows error state on failure (source) | pending |
+| R51 | At 390 px wide every screen fits with no sideways scrolling, forms stack, and buttons are at least 44 px tall. | GAP | PARTIAL: dashboard fits at 390 px; other screens NOT CHECKED |
+| R52 | At 1400 px wide the dashboard and boards use the width (no single narrow column). | GAP | PARTIAL: dashboard PASS at 1400 px (three columns); boards NOT CHECKED |
+| R53 | An empty list, an empty board and an empty dashboard each say what to do next, and look different from loading. | PARTIAL: FE:boardView.test.js › empty state (source) | PARTIAL FAIL: a board tile on the dashboard always reads "Tasks: No tasks" |
+| R54 | WHEN the server cannot be reached THE SYSTEM SHALL say so in plain words with a retry, distinct from empty and from loading. | PARTIAL: FE:boardView.test.js › shows error state on failure (source) | SUSPECTED FAIL: with the server unreachable the page showed Sign In, no error. To be confirmed in a second walk |
 | R55 | Every error a user can see is in plain words: no status codes, stack traces or raw server messages. | PARTIAL: FE:cardLink.test.js, FE:publicBoard.test.js for their pages only | pending |
 | R56 | Every dialog closes with Escape (topmost only) and is usable by keyboard. | FE:escapeKey.test.js | pending |
 
