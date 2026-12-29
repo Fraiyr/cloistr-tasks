@@ -262,14 +262,12 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
             </div>
           )}
 
-          {formData.listType === 'board' && (
-            <ContributorsPanel
-              listId={list.id}
-              access={list.access}
-              apiCall={apiCall}
-              user={user}
-            />
-          )}
+          <ContributorsPanel
+            listId={list.id}
+            access={list.access}
+            apiCall={apiCall}
+            user={user}
+          />
 
           <div className="modal-actions">
             {isListOwner(list) && (

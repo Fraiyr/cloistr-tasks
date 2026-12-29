@@ -1,31 +1,23 @@
 /**
- * Adding a contributor from inside Edit List must not also submit Edit List.
- *
- * ContributorsPanel's add form renders inside EditListModal's form. React
- * propagates a submit through the component tree, so unless the inner handler
- * stops it, the outer handler saves the list and the modal closes under the
- * user (found by WV4 TASKS-25 on the live site).
+ * ContributorsPanel sits inside EditListModal's form, so it must not contain a
+ * form of its own: a browser submits the nested one natively and reloads the
+ * page (found live, 2026-12-29: sharing a board did nothing). Behaviour is
+ * covered in sharingAndTags.test.js; jsdom does not reproduce the reload.
  */
 
 import fs from 'fs';
 import path from 'path';
 
 const read = (name) => fs.readFileSync(path.resolve(__dirname, '../components', name), 'utf8');
-const panel = read('ContributorsPanel.js');
-const editList = read('EditListModal.js');
 
-test('ContributorsPanel is rendered inside the Edit List form', () => {
-  // The premise of this file; if the panel moves out of the form this can go.
-  const formStart = editList.indexOf('<form onSubmit={handleSubmit}>');
-  const formEnd = editList.indexOf('</form>', formStart);
+test('the panel inside the Edit List form has no form and no submit button', () => {
+  const editList = read('EditListModal.js');
+  const start = editList.indexOf('<form onSubmit={handleSubmit}>');
   const panelAt = editList.indexOf('<ContributorsPanel');
-  expect(panelAt).toBeGreaterThan(formStart);
-  expect(panelAt).toBeLessThan(formEnd);
-});
+  expect(panelAt).toBeGreaterThan(start);
+  expect(panelAt).toBeLessThan(editList.indexOf('</form>', start));
 
-test('addContributor stops the submit reaching the Edit List form', () => {
-  const start = panel.indexOf('const addContributor = async (e) => {');
-  const body = panel.slice(start, panel.indexOf('\n  };', start));
-  expect(body).toMatch(/e\.preventDefault\(\);/);
-  expect(body).toMatch(/e\.stopPropagation\(\);/);
+  const panel = read('ContributorsPanel.js');
+  expect(panel).not.toMatch(/<form[\s>]\s*(className|onSubmit)/);
+  for (const button of panel.split('<button').slice(1)) expect(button).toMatch(/^\s*type="button"/);
 });

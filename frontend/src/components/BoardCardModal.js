@@ -20,7 +20,7 @@ function CommentAuthor({ comment, myPubkey }) {
   );
 }
 
-function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, user, onClose, onCardUpdated }) {
+function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, user, onClose, onCardUpdated, onBoardChanged }) {
   const [title, setTitle] = useState(card.title);
   const [description, setDescription] = useState(card.description || '');
   const [priority, setPriority] = useState(card.priority || 3);
@@ -38,6 +38,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
   const [showManageTags, setShowManageTags] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#6b7280');
+  const [tagError, setTagError] = useState(null);
   const [checklistItems, setChecklistItems] = useState([]);
   const [newChecklistText, setNewChecklistText] = useState('');
   const [linkCopied, setLinkCopied] = useState(null);
@@ -185,6 +186,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
       if (response.ok) {
         const tag = (boardTags || []).find(t => t.id === tagId);
         if (tag) setCardTags(prev => [...prev, tag]);
+        onBoardChanged();
       }
     } catch (err) {
       console.error('Error attaching tag:', err);
@@ -197,6 +199,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
         method: 'DELETE',
       });
       setCardTags(prev => prev.filter(t => t.id !== tagId));
+      onBoardChanged();
     } catch (err) {
       console.error('Error detaching tag:', err);
     }
@@ -205,6 +208,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
   const handleCreateTag = async (e) => {
     e.preventDefault();
     if (!newTagName.trim()) return;
+    setTagError(null);
     try {
       const response = await apiCall('/boards/' + listId + '/tags', {
         method: 'POST',
@@ -213,9 +217,14 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
       if (response.ok) {
         setNewTagName('');
         setNewTagColor('#6b7280');
+        onBoardChanged();
+      } else {
+        const body = await response.json().catch(() => ({}));
+        setTagError(body.error || 'The tag could not be created.');
       }
     } catch (err) {
       console.error('Error creating tag:', err);
+      setTagError('The tag could not be created.');
     }
   };
 
@@ -223,6 +232,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
     try {
       await apiCall('/boards/' + listId + '/tags/' + tagId, { method: 'DELETE' });
       setCardTags(prev => prev.filter(t => t.id !== tagId));
+      onBoardChanged();
     } catch (err) {
       console.error('Error deleting tag:', err);
     }
@@ -520,6 +530,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
                     />
                     <button type="submit" className="btn btn-primary btn-small">Create</button>
                   </form>
+                  {tagError && <p role="alert" style={{ color: 'var(--danger, #dc2626)' }}>{tagError}</p>}
                   <div className="board-manage-tags-list">
                     {(boardTags || []).map(t => (
                       <div key={t.id} className="board-manage-tag-item">
