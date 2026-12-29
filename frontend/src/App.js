@@ -7,6 +7,7 @@ import { resolveAuthView } from './lib/authGate';
 import { serviceConfig } from './lib/serviceConfig';
 import LoginScreen from './components/LoginScreen';
 import AuthenticatedApp from './components/AuthenticatedApp';
+import ServerUnreachable from './components/ServerUnreachable';
 import PublicBoardView from './components/PublicBoardView';
 import { parsePublicBoardPath } from './lib/publicBoard';
 import './App.css';
@@ -27,7 +28,7 @@ function RelayReconnectMount() {
 }
 
 function AppContent() {
-  const { isAuthenticated, loading, signerError, signerAuthPending, clearSignerError, retrySignerAuth } = useAuth();
+  const { isAuthenticated, loading, signerError, signerAuthPending, clearSignerError, retrySignerAuth, serverUnreachable, retryConnection } = useAuth();
   // Hold rendering while the SHARED session is still resolving.
   //
   // Without this, a 100ms timer was the only thing gating the decision, so an
@@ -63,7 +64,16 @@ function AppContent() {
     signerAuthPending,
     hasSharedSession,
     retrying,
+    serverUnreachable,
   });
+
+  if (view === 'server-unreachable') {
+    return (
+      <div className="app">
+        <ServerUnreachable onRetry={retryConnection} />
+      </div>
+    );
+  }
 
   // "Signing you in securely" — the SAME component the rest of the suite uses.
   // Previously tasks showed a bare "Loading..." here, and showed nothing at all

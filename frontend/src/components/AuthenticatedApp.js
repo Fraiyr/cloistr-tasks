@@ -3,6 +3,7 @@ import { Header, Footer } from '@cloistr/ui/components';
 import { useAuth } from './AuthContext';
 import TaskListModal from './TaskListModal';
 import UserSettings from './UserSettings';
+import ServerUnreachable from './ServerUnreachable';
 import AddListModal from './AddListModal';
 import AddTaskModal from './AddTaskModal';
 import DragDropList from './DragDropList';
@@ -17,6 +18,7 @@ import { useEscapeKey } from '../lib/escapeKey';
 function AuthenticatedApp() {
   const { user, logout, apiCall, formatPubkey } = useAuth();
   const [lists, setLists] = useState([]);
+  const [listsFailed, setListsFailed] = useState(false);
   const [selectedList, setSelectedList] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAddList, setShowAddList] = useState(false);
@@ -98,11 +100,14 @@ function AuthenticatedApp() {
       if (response.ok) {
         const data = await response.json();
         setLists(data);
-        data.forEach(list => loadTaskPreview(list.id));
+        setListsFailed(false);
+        data.filter(list => list.list_type !== 'board').forEach(list => loadTaskPreview(list.id));
         return data;
       }
+      setListsFailed(true);
     } catch (error) {
       console.error('Error loading lists:', error);
+      setListsFailed(true);
     } finally {
       setLoading(false);
     }
@@ -331,7 +336,9 @@ function AuthenticatedApp() {
             </button>
           </div>
           
-          {lists.length === 0 ? (
+          {lists.length === 0 && listsFailed ? (
+            <ServerUnreachable onRetry={loadLists} />
+          ) : lists.length === 0 ? (
             <div className="empty-state">
               <h3>No task lists yet!</h3>
               <p>Create your first task list to get started with organizing your daily routines.</p>
@@ -405,6 +412,8 @@ function AuthenticatedApp() {
                       </div>
                     )}
 
+                    {/* Boards hold cards, not daily tasks. */}
+                    {list.list_type !== 'board' && (
                     <div className="task-preview">
                       <h4 style={{ 
                         fontSize: '1rem', 
@@ -478,6 +487,7 @@ function AuthenticatedApp() {
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 );
               }}
