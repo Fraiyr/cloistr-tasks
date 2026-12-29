@@ -15,7 +15,7 @@ function AddListModal({ onClose, onSave, apiCall }) {
     color: getDefaultColor(),
     listType: 'recurring',
     resetEnabled: true,
-    resetTime: '06:00',
+    resetTime: '',
     resetDays: 'daily',
     customResetDays: []
   });
@@ -140,12 +140,14 @@ function AddListModal({ onClose, onSave, apiCall }) {
               {formData.resetEnabled && (
                 <React.Fragment>
                   <div className="form-group">
-                    <label>Reset time</label>
+                    <label htmlFor="list-reset-time">Reset time (optional)</label>
                     <input
+                      id="list-reset-time"
                       type="time"
                       value={formData.resetTime}
                       onChange={e => setFormData({...formData, resetTime: e.target.value})}
                     />
+                    <small>Leave empty to use the reset time in Settings.</small>
                   </div>
 
                   <div className="form-group">
