@@ -1,6 +1,7 @@
 Status: DESIGN DRAFT
 Owner: cloistr-tasks
 Covers: R60
+Approved by: cloistr-orchestrator, 2026-12-29, as a design call (spec Tier none).
 Signed-design:
 
 # Grouping and sorting tasks within a list: design
@@ -46,6 +47,7 @@ A task dragged above one of higher priority jumps back on the next load.
 **Dragging** works in "My order" and "Priority", ungrouped. In "Priority" a task
 stays among those of the same priority. Otherwise dragging is off, because the
 place a task is dropped would not be where it stays.
+While it is off, a line under the choices says why and what to change.
 
 ## Storage
 

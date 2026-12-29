@@ -1,6 +1,7 @@
 Status: DESIGN DRAFT
 Owner: cloistr-tasks
 Covers: R59
+Approved by: cloistr-orchestrator, 2026-12-29, as a design call (spec Tier none).
 Signed-design:
 
 # Tasks on the phone's home screen: design
