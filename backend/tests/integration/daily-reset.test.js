@@ -60,6 +60,11 @@ beforeAll(async () => {
     [OWNER_NOT_TODAY],
   );
 
+  // Midnight UTC, so a list's day is the database's CURRENT_DATE used below.
+  // day-start.test.js covers other reset times and timezones.
+  await pool.query(`UPDATE user_settings SET reset_time = '00:00' WHERE user_id = ANY($1)`,
+    [[OWNER, MEMBER, OWNER_RESET_OFF, OWNER_NOT_TODAY]]);
+
   const r = await pool.query(
     `SELECT to_char(CURRENT_DATE, 'FMday') AS today, to_char(CURRENT_DATE + 1, 'FMday') AS other`,
   );

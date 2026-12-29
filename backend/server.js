@@ -14,7 +14,7 @@ import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js'
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
-import { startTodayQuietly } from './lib/dailyTasks.js';
+import { startToday, startTodayQuietly, listDay } from './lib/dailyTasks.js';
 
 // Import nostr-tools for signature verification
 import { verifyEvent, getPublicKey } from 'nostr-tools/pure';
@@ -505,6 +505,14 @@ app.put('/api/user/settings', authenticateToken, async (req, res) => {
     } = req.body;
     const previewCount = toIntOrNull(preview_task_count);
 
+    if (reset_timezone) {
+      try {
+        await pool.query('SELECT NOW() AT TIME ZONE $1', [reset_timezone]);
+      } catch {
+        return res.status(400).json({ error: 'That timezone is not recognised' });
+      }
+    }
+
     const result = await pool.query(`
       UPDATE user_settings SET
         reset_enabled = COALESCE($2, reset_enabled),
@@ -608,7 +616,8 @@ app.get('/api/lists', authenticateToken, async (req, res) => {
              END AS access
       FROM task_lists l
       LEFT JOIN task_list_shares tls ON tls.list_id = l.id AND tls.pubkey = $1
-      LEFT JOIN tasks t ON l.id = t.list_id AND DATE(t.reset_date) = CURRENT_DATE
+      CROSS JOIN LATERAL (SELECT list_day(l.id) AS day OFFSET 0) today
+      LEFT JOIN tasks t ON l.id = t.list_id AND t.reset_date = today.day
       WHERE (l.user_id = $1 OR tls.pubkey IS NOT NULL) AND l.active = true
       GROUP BY l.id, tls.permission
       ORDER BY l.sort_order, l.name
@@ -625,7 +634,6 @@ app.get('/api/lists', authenticateToken, async (req, res) => {
 app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
   try {
     const { listId } = req.params;
-    const today = new Date().toISOString().split('T')[0];
 
     const access = await listAccess(pool, listId, req.user.id);
     if (!access) {
@@ -633,6 +641,7 @@ app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
     }
 
     await startTodayQuietly(pool, req.user.id, listId);
+    const today = await listDay(pool, listId);
 
     const result = await pool.query(`
       SELECT t.*,
@@ -747,7 +756,7 @@ app.post('/api/lists', authenticateToken, async (req, res) => {
       nextSortOrder,
       list_type || 'recurring',
       reset_enabled !== false,
-      emptyToNull(reset_time) || '06:00',
+      emptyToNull(reset_time),
       reset_days || 'daily',
       Array.isArray(custom_reset_days) ? custom_reset_days : [],
     ]);
@@ -824,7 +833,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
           sort_order         = COALESCE($5, sort_order),
           list_type          = COALESCE($6, list_type),
           reset_enabled      = COALESCE($7, reset_enabled),
-          reset_time         = COALESCE($8, reset_time),
+          reset_time         = CASE WHEN $13 THEN $8 ELSE reset_time END,
           reset_days         = COALESCE($9, reset_days),
           custom_reset_days  = COALESCE($10, custom_reset_days),
           visibility         = COALESCE($12, visibility)
@@ -843,6 +852,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
       Array.isArray(custom_reset_days) ? custom_reset_days : (custom_reset_days === undefined ? null : []),
       listId,
       emptyToNull(visibility),
+      reset_time !== undefined, // blank clears it: the list follows Settings
     ]);
 
     if (result.rows.length === 0) {
@@ -974,14 +984,14 @@ app.post('/api/lists/:listId/templates', authenticateToken, async (req, res) => 
     // For recurring lists: always create the instance (ON CONFLICT DO NOTHING
     // handles duplicate-day safety).
     const shouldCreate = listType !== 'completion' || !(await pool.query(
-      `SELECT 1 FROM tasks WHERE template_id = $1 AND completed_at IS NOT NULL AND DATE(reset_date) < CURRENT_DATE LIMIT 1`,
+      `SELECT 1 FROM tasks WHERE template_id = $1 AND completed_at IS NOT NULL AND reset_date < list_day(list_id) LIMIT 1`,
       [newTemplate.id]
     )).rows.length;
 
     if (shouldCreate) {
       await pool.query(`
         INSERT INTO tasks (template_id, list_id, reset_date, created_at)
-        VALUES ($1, $2, CURRENT_DATE, NOW())
+        VALUES ($1, $2, list_day($2), NOW())
         ON CONFLICT (template_id, reset_date) DO NOTHING
       `, [newTemplate.id, listId]);
     }
@@ -1194,11 +1204,11 @@ app.post('/api/user/reset', authenticateToken, async (req, res) => {
   try {
     await syncUser(req.user);
     
-    const result = await pool.query('SELECT create_user_tasks_for_today($1) as tasks_created', [req.user.id]);
+    const tasksCreated = await startToday(pool, req.user.id);
     
     res.json({ 
       message: 'Manual reset completed', 
-      tasksCreated: result.rows[0].tasks_created,
+      tasksCreated,
       date: new Date().toISOString().split('T')[0]
     });
   } catch (error) {
@@ -1215,19 +1225,13 @@ app.post('/api/admin/reset-daily', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Admin privileges required' });
     }
 
-    const result = await pool.query(`
-      SELECT user_id, create_user_tasks_for_today(user_id) as tasks_created
-      FROM users 
-      WHERE id IN (
-        SELECT user_id FROM user_settings WHERE reset_enabled = true
-      )
-    `);
-    
-    const totalTasks = result.rows.reduce((sum, row) => sum + parseInt(row.tasks_created), 0);
+    const users = await pool.query('SELECT user_id FROM user_settings WHERE reset_enabled = true');
+    let totalTasks = 0;
+    for (const { user_id } of users.rows) totalTasks += await startToday(pool, user_id);
     
     res.json({ 
       message: 'Global daily reset completed', 
-      usersProcessed: result.rows.length,
+      usersProcessed: users.rows.length,
       totalTasksCreated: totalTasks,
       date: new Date().toISOString().split('T')[0]
     });
@@ -1385,12 +1389,13 @@ app.delete('/api/labels/:labelId', authenticateToken, async (req, res) => {
 app.get('/api/templates/:templateId/subtasks', authenticateToken, async (req, res) => {
   try {
     const { templateId } = req.params;
-    const today = new Date().toISOString().split('T')[0];
 
     const { access } = await templateAccess(pool, templateId, req.user.id);
     if (!access) {
       return res.status(404).json({ error: 'Task not found' });
     }
+    const parent = await pool.query('SELECT list_id FROM task_templates WHERE id = $1', [templateId]);
+    const today = await listDay(pool, parent.rows[0].list_id);
 
     // Return sub-task templates alongside today's task instance if it exists.
     const result = await pool.query(`
@@ -1773,7 +1778,7 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
         `, [
           list.name, list.description, list.icon || '📋', list.color || '#3b82f6',
           userId, sortOffset, list.list_type || 'recurring',
-          list.reset_enabled !== false, list.reset_time || '06:00',
+          list.reset_enabled !== false, list.reset_time || null,
           list.reset_days || 'daily',
           Array.isArray(list.custom_reset_days) ? list.custom_reset_days : [],
         ]);
