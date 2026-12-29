@@ -154,6 +154,7 @@ function AuthenticatedApp() {
           theme: data.theme || 'system',
           resetEnabled: data.reset_enabled !== false,
           resetTime: data.reset_time || '06:00',
+          resetTimezone: data.reset_timezone || 'UTC',
           resetDays: data.reset_days || 'daily',
           customResetDays: data.custom_reset_days || []
         }));
