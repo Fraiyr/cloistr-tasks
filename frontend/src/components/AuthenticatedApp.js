@@ -36,9 +36,9 @@ function AuthenticatedApp() {
   const [linkedCardId, setLinkedCardId] = useState(null);
   const [cardLinkError, setCardLinkError] = useState(null);
   const [initialTemplateId, setInitialTemplateId] = useState(null);
-  // The list waiting out its Undo time: { list, timer }.
-  const pendingDelete = useRef(null);
-  const [undoList, setUndoList] = useState(null);
+  // Lists waiting out their Undo time: id -> { list, index, timer }.
+  const pendingDeletes = useRef(new Map());
+  const [undoLists, setUndoLists] = useState([]);
   
   const [userSettings, setUserSettings] = useState({
     previewTaskCount: 5,
@@ -108,7 +108,7 @@ function AuthenticatedApp() {
     try {
       const response = await apiCall('/lists');
       if (response.ok) {
-        const data = (await response.json()).filter(l => l.id !== pendingDelete.current?.list.id);
+        const data = (await response.json()).filter(l => !pendingDeletes.current.has(l.id));
         setLists(data);
         setListsFailed(false);
         data.filter(list => list.list_type !== 'board').forEach(list => loadTaskPreview(list.id));
@@ -169,62 +169,82 @@ function AuthenticatedApp() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Deleting hides the list at once and tells the server when Undo runs out,
-  // or straight away if the page is closed or another list is deleted.
-  const finishDelete = async (keepalive = false) => {
-    const pending = pendingDelete.current;
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    pendingDelete.current = null;
-    setUndoList(null);
-    let ok = false;
+  // Deleting hides the list at once, but the server is only told once Undo has
+  // run out with this page still open. Closing or reloading the page, signing
+  // out or switching key in that time cancels the delete.
+  const forgetDelete = (listId) => {
+    const pending = pendingDeletes.current.get(listId);
+    if (pending) clearTimeout(pending.timer);
+    pendingDeletes.current.delete(listId);
+    setUndoLists(prev => prev.filter(l => l.id !== listId));
+    return pending;
+  };
+
+  // Back in its old place at once, then refreshed: it may have changed meanwhile.
+  const restoreList = ({ list, index }) => {
+    setLists(prev => (prev.some(l => l.id === list.id) ? prev : [...prev.slice(0, index), list, ...prev.slice(index)]));
+    loadLists();
+  };
+
+  const finishDelete = async (listId) => {
+    const { list } = pendingDeletes.current.get(listId);
+    let status = 0;
     try {
-      ok = (await apiCall('/lists/' + pending.list.id, { method: 'DELETE', keepalive })).ok;
+      status = (await apiCall('/lists/' + listId, { method: 'DELETE' })).status;
     } catch (error) {
       console.error('Error deleting list:', error);
     }
-    if (!ok) {
-      setCardLinkError('"' + pending.list.name + '" could not be deleted.');
-      restoreList(pending);
+    const pending = forgetDelete(listId);
+    if (status === 404) setCardLinkError('"' + list.name + '" was already deleted somewhere else.');
+    else if (status < 200 || status >= 300) {
+      setCardLinkError('"' + list.name + '" could not be deleted.');
+      if (pending) restoreList(pending);
     }
-  };
-
-  const restoreList = ({ list, index }) => {
-    setLists(prev => (prev.some(l => l.id === list.id) ? prev : [...prev.slice(0, index), list, ...prev.slice(index)]));
-  };
-
-  const deleteList = (list) => {
-    finishDelete();
-    closeList();
-    pendingDelete.current = {
-      list,
-      index: lists.findIndex(l => l.id === list.id),
-      timer: setTimeout(() => finishDeleteRef.current(), UNDO_MS),
-    };
-    setUndoList(list);
-    setLists(prev => prev.filter(l => l.id !== list.id));
-  };
-
-  const undoDelete = () => {
-    const pending = pendingDelete.current;
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    pendingDelete.current = null;
-    setUndoList(null);
-    restoreList(pending);
   };
 
   const finishDeleteRef = useRef(null);
   finishDeleteRef.current = finishDelete;
+
+  const deleteList = (list) => {
+    closeList();
+    pendingDeletes.current.set(list.id, {
+      list,
+      index: lists.findIndex(l => l.id === list.id),
+      timer: setTimeout(() => {
+        // Too late to undo from here; still hidden while the server answers.
+        setUndoLists(prev => prev.filter(l => l.id !== list.id));
+        finishDeleteRef.current(list.id);
+      }, UNDO_MS),
+    });
+    setUndoLists(prev => [...prev, list]);
+    setLists(prev => prev.filter(l => l.id !== list.id));
+  };
+
+  const undoDelete = (listId) => {
+    const pending = forgetDelete(listId);
+    if (pending) restoreList(pending);
+  };
+
   useEffect(() => {
-    const onPageHide = () => finishDeleteRef.current(true);
+    const cancelDeletes = () => {
+      for (const { timer } of pendingDeletes.current.values()) clearTimeout(timer);
+      pendingDeletes.current.clear();
+      setUndoLists([]);
+    };
+    // A page kept for Back (bfcache) would otherwise resume the timer later.
+    const onPageHide = () => { cancelDeletes(); loadListsOnReturn.current = true; };
+    const onPageShow = () => { if (loadListsOnReturn.current) { loadListsOnReturn.current = false; loadListsRef.current(); } };
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
       window.removeEventListener('pagehide', onPageHide);
-      // Signing out or switching key unmounts or re-scopes the app.
-      finishDeleteRef.current(true);
+      window.removeEventListener('pageshow', onPageShow);
+      cancelDeletes();
     };
   }, [user?.pubkey]);
+  const loadListsOnReturn = useRef(false);
+  const loadListsRef = useRef(null);
+  loadListsRef.current = loadLists;
 
   // A cold load of /card/<id> (including one that went through sign-in
   // first, since the login screen leaves the path alone) opens the board that
@@ -688,10 +708,14 @@ function AuthenticatedApp() {
         />
       )}
 
-      {undoList && (
+      {undoLists.length > 0 && (
         <div className="undo-toast" role="status">
-          <span>Deleted "{undoList.name}"</span>
-          <button type="button" className="btn btn-secondary btn-small" onClick={undoDelete}>Undo</button>
+          {undoLists.map(list => (
+            <div key={list.id} className="undo-toast-row">
+              <span>Deleted "{list.name}"</span>
+              <button type="button" className="btn btn-secondary btn-small" aria-label={'Undo deleting ' + list.name} onClick={() => undoDelete(list.id)}>Undo</button>
+            </div>
+          ))}
         </div>
       )}
 

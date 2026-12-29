@@ -5,7 +5,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ calls: [], deleteOk: true, lists: [], signedIn: true }));
+const api = vi.hoisted(() => ({ calls: [], deleteStatus: 204, lists: [], signedIn: true }));
 const auth = vi.hoisted(() => {
   const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
   const task = { id: 70, template_id: 7, list_id: 1, template_name: 'Water plants', priority: 'medium', labels: [] };
@@ -13,7 +13,7 @@ const auth = vi.hoisted(() => {
     const method = options.method || 'GET';
     api.calls.push([method, url, options]);
     if (url === '/lists') return reply(200, api.lists);
-    if (method === 'DELETE') return reply(api.deleteOk ? 204 : 500, null);
+    if (method === 'DELETE') return reply(api.deleteStatus, null);
     if (url === '/lists/1/tasks') return reply(200, [task]);
     if (/^\/boards\/\d+$/.test(url)) return reply(200, { columns: [], access: 'owner', tags: [] });
     if (url === '/user/profile') return reply(200, {});
@@ -38,7 +38,7 @@ const deletes = () => api.calls.filter(([m]) => m === 'DELETE').map(([, u]) => u
 const listOpen = () => screen.queryByRole('button', { name: '+ Add Task' });
 
 beforeEach(() => {
-  Object.assign(api, { calls: [], deleteOk: true, lists: [
+  Object.assign(api, { calls: [], deleteStatus: 204, lists: [
     { id: 1, name: 'Chores', list_type: 'recurring', access: 'owner', total_tasks: 1, completed_tasks: 0 },
     { id: 2, name: 'Plans', list_type: 'board', access: 'owner' },
   ] });
@@ -107,7 +107,7 @@ describe('deleting a list', () => {
   test('Undo brings it back and nothing is deleted', async () => {
     await remove();
     expect(window.confirm).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Undo/ }));
     expect(screen.getByRole('heading', { name: 'Chores' })).toBeTruthy();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(deletes()).toEqual([]);
@@ -118,18 +118,53 @@ describe('deleting a list', () => {
     expect(deletes()).toEqual([]);
     await vi.advanceTimersByTimeAsync(10_500);
     expect(deletes()).toEqual(['/lists/1']);
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
   });
 
-  test('leaving the page finishes the delete', async () => {
+  test.each([
+    ['reloading or closing the page', () => window.dispatchEvent(new Event('pagehide'))],
+    ['signing out', () => cleanup()],
+  ])('%s in that time cancels the delete', async (_name, leave) => {
     await remove();
-    window.dispatchEvent(new Event('pagehide'));
+    leave();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deletes()).toEqual([]);
+    cleanup();
+    render(<AuthenticatedApp />);
+    expect(await screen.findByRole('heading', { name: 'Chores' })).toBeTruthy();
+  });
+
+  test('two deletes each keep their own ten seconds and their own Undo', async () => {
+    await remove();
+    await vi.advanceTimersByTimeAsync(6_000);
+    fireEvent.click(screen.getByText('Plans'));
+    fireEvent.click(await screen.findByTitle('Board settings'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete List' }));
+    expect(deletes()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(deletes()).toEqual(['/lists/1']);
-    expect(api.calls.at(-1)[2].keepalive).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Undo deleting Plans' }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(deletes()).toEqual(['/lists/1']);
+  });
+
+  test('Undo shows the list as it is now, not as it was', async () => {
+    await remove();
+    api.lists = api.lists.map(l => (l.id === 1 ? { ...l, name: 'Chores, renamed elsewhere' } : l));
+    fireEvent.click(screen.getByRole('button', { name: /^Undo/ }));
+    expect(await screen.findByRole('heading', { name: 'Chores, renamed elsewhere' })).toBeTruthy();
+  });
+
+  test('a list already deleted elsewhere says so and stays gone', async () => {
+    api.deleteStatus = 404;
+    await remove();
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(await screen.findByText('"Chores" was already deleted somewhere else.')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Chores' })).toBeNull();
   });
 
   test('if the server refuses, the list comes back with a message', async () => {
-    api.deleteOk = false;
+    api.deleteStatus = 500;
     await remove();
     await vi.advanceTimersByTimeAsync(10_500);
     expect(await screen.findByRole('heading', { name: 'Chores' })).toBeTruthy();

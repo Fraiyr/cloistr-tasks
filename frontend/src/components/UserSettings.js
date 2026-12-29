@@ -443,6 +443,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                           const result = await res.json();
                           const s = result.stats;
                           alert(`Imported ${s.lists} lists and boards, ${s.templates} tasks, ${s.board_cards} cards and ${s.comments} comments.`
+                            + (s.labels_skipped ? `\n\n${s.labels_skipped} labels you already have were left as they are.` : '')
                             + (s.shares_not_restored ? '\n\nNobody was invited to the imported copies. Share them again if you want to.' : ''));
                           onSettingsUpdate();
                         } else {
