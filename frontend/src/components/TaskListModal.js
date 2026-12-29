@@ -329,6 +329,7 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated }) {
       {showEditList && (
         <EditListModal 
           list={list}
+          user={user}
           onClose={() => setShowEditList(false)}
           onSave={(updatedList) => {
             setShowEditList(false);
