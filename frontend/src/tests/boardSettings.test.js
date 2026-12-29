@@ -7,6 +7,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import EditListModal from '../components/EditListModal';
+import BoardView from '../components/BoardView';
 
 let sent;
 const open = (list) => {
@@ -39,4 +40,20 @@ test('a board is not offered a list type or a reset; a list is', () => {
   open({ list_type: 'recurring', access: 'owner' });
   expect(screen.queryByText('List Type')).not.toBeNull();
   expect(screen.queryByText('Reset frequency')).not.toBeNull();
+});
+
+test('emptying the description says so; leaving it blank does not', async () => {
+  open({ list_type: 'board', access: 'owner', description: 'for spring' });
+  fireEvent.change(screen.getByPlaceholderText('Description'), { target: { value: '' } });
+  expect((await save()).clear).toEqual(['description']);
+  cleanup();
+  open({ list_type: 'board', access: 'owner' });
+  expect((await save()).clear).toEqual([]);
+});
+
+test.each([['owner', true], ['admin', true], ['write', false], ['read', false]])('%s sees the settings button: %s', async (access, shown) => {
+  const apiCall = async (url) => ({ ok: true, status: 200, json: async () => (url === '/boards/3' ? { access, tags: [], columns: [{ id: 1, name: 'To Do', cards: [] }] } : []) });
+  render(<BoardView list={{ id: 3, name: 'Plans', list_type: 'board', access }} apiCall={apiCall} user={{ pubkey: 'a'.repeat(64) }} onClose={() => {}} />);
+  await screen.findByText('To Do');
+  expect(!!screen.queryByTitle('Board settings')).toBe(shown);
 });

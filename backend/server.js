@@ -827,7 +827,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
     const result = await pool.query(`
       UPDATE task_lists
       SET name               = COALESCE($1, name),
-          description        = CASE WHEN $14 THEN $2 ELSE description END,
+          description        = CASE WHEN $14 THEN NULL ELSE COALESCE($2, description) END,
           icon               = COALESCE($3, icon),
           color              = COALESCE($4, color),
           sort_order         = COALESCE($5, sort_order),
@@ -853,7 +853,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
       listId,
       emptyToNull(visibility),
       reset_time !== undefined, // blank clears it: the list follows Settings
-      description !== undefined, // blank clears it
+      clears(req.body, 'description'),
     ]);
 
     if (result.rows.length === 0) {
@@ -2376,6 +2376,11 @@ app.delete('/api/boards/:listId/columns/:columnId', authenticateToken, async (re
 
 // ── Board cards (write access for CUD) ──────────────────────────────────
 
+// Emptying a field takes an explicit { clear: ['dueDate'] }. A blank value alone
+// keeps what is stored, as it always has: a page sends blanks for fields that
+// were empty when it loaded, and must not wipe what someone has added since.
+const clears = (body, field) => Array.isArray(body.clear) && body.clear.includes(field);
+
 // Who a card is assigned to is stored as a hex key. People paste npubs: stored as
 // typed, one never matched the person, so the card was missing from their own
 // cards and from the assignee filter.
@@ -2504,15 +2509,13 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
       if (titleErr) return res.status(400).json(titleErr);
     }
 
-    // A field left out keeps its value. A blank description, due date or
-    // assignee clears it.
     const result = await pool.query(`
       UPDATE board_cards
       SET title           = COALESCE($1, title),
-          description     = CASE WHEN $9  THEN $2 ELSE description END,
+          description     = CASE WHEN $9  THEN NULL ELSE COALESCE($2, description) END,
           priority        = COALESCE($3, priority),
-          due_date        = CASE WHEN $10 THEN $4 ELSE due_date END,
-          assignee_pubkey = CASE WHEN $11 THEN $5 ELSE assignee_pubkey END,
+          due_date        = CASE WHEN $10 THEN NULL ELSE COALESCE($4, due_date) END,
+          assignee_pubkey = CASE WHEN $11 THEN NULL ELSE COALESCE($5, assignee_pubkey) END,
           sort_order      = COALESCE($6, sort_order)
       WHERE id = $7 AND list_id = $8
       RETURNING *
@@ -2524,7 +2527,7 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
       assignee.key,
       toIntOrNull(sortOrder),
       cardId, listId,
-      description !== undefined, dueDate !== undefined, assigneePubkey !== undefined,
+      clears(req.body, 'description'), clears(req.body, 'dueDate'), clears(req.body, 'assigneePubkey'),
     ]);
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Card not found' });

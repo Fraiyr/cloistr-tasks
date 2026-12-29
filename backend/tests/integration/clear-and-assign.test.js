@@ -35,27 +35,45 @@ afterAll(async () => {
 const add = async (more) => (await call('post', `/boards/${board}/cards`, { columnId: column, title: 'Launch', ...more })).body;
 const save = (card, body) => call('put', `/boards/${board}/cards/${card.id}`, body);
 
-describe.each([['null', null], ['an empty string', '']])('%s', (_name, blank) => {
-  test('clears a card\'s assignee, due date and description', async () => {
-    const card = await add({ assigneePubkey: MEMBER, dueDate: '2027-01-05', description: 'words' });
-    expect(card.assignee_pubkey).toBe(MEMBER);
-    const res = await save(card, { assigneePubkey: blank, dueDate: blank, description: blank });
-    expect(res.body).toMatchObject({ assignee_pubkey: null, due_date: null, description: null, title: 'Launch' });
-  });
-
-  test('clears a list\'s description', async () => {
-    await call('put', '/lists/' + board, { description: 'for spring' });
-    expect((await call('put', '/lists/' + board, { description: blank })).body).toMatchObject({ description: null, name: 'Plans' });
-  });
+test('naming a field in clear empties it, and only it', async () => {
+  const card = await add({ assigneePubkey: MEMBER, dueDate: '2027-01-05', description: 'words' });
+  const one = await save(card, { dueDate: '', clear: ['dueDate'] });
+  expect(one.body).toMatchObject({ due_date: null, assignee_pubkey: MEMBER, description: 'words' });
+  const all = await save(card, { clear: ['assigneePubkey', 'description', 'title', 'id'] });
+  expect(all.body).toMatchObject({ assignee_pubkey: null, description: null, title: 'Launch', id: card.id });
+  await call('put', '/lists/' + board, { description: 'for spring' });
+  expect((await call('put', '/lists/' + board, { clear: ['description'] })).body).toMatchObject({ description: null, name: 'Plans' });
 });
 
-test('a field that is left out keeps its value', async () => {
-  const card = await add({ assigneePubkey: MEMBER, dueDate: '2027-01-05', description: 'words', priority: 2 });
-  const res = await save(card, { title: 'Launch day' });
-  const { access, updated_at, ...before } = card;
-  expect(res.body).toMatchObject({ ...before, title: 'Launch day' });
-  await call('put', '/lists/' + board, { description: 'kept' });
-  expect((await call('put', '/lists/' + board, { name: 'Plans' })).body.description).toBe('kept');
+// A page from before `clear` existed sends every field on each save, blank if it
+// was blank when the page loaded.
+test.each([['left out', undefined], ['null, as an older tab sends', null], ['an empty string', '']])(
+  'a field that is %s keeps its value', async (_name, blank) => {
+    const card = await add({ assigneePubkey: MEMBER, dueDate: '2027-01-05', description: 'words', priority: 2 });
+    const res = await save(card, { title: 'Launch day', description: blank, dueDate: blank, assigneePubkey: blank });
+    const { access, updated_at, ...before } = card;
+    expect(res.body).toMatchObject({ ...before, title: 'Launch day' });
+    await call('put', '/lists/' + board, { description: 'kept' });
+    expect((await call('put', '/lists/' + board, { name: 'Plans', description: blank })).body.description).toBe('kept');
+  });
+
+describe('who can save a board\'s settings', () => {
+  const body = { name: 'Plans', description: 'new', list_type: 'board' };
+  const as = async (permission) => {
+    await call('delete', `/lists/${board}/shares/${MEMBER}`);
+    if (permission) await call('post', `/lists/${board}/shares`, { pubkey: MEMBER, permission });
+  };
+  test.each([['admin', 200], ['write', 403], ['read', 403], [null, 404]])('%s gets %i', async (permission, status) => {
+    await call('put', '/lists/' + board, { description: 'old' });
+    await as(permission);
+    expect((await call('put', '/lists/' + board, body, MEMBER)).status).toBe(status);
+    const now = (await call('get', '/lists')).body.find(l => l.id === board);
+    expect(now.description).toBe(status === 200 ? 'new' : 'old');
+  });
+  test('an admin still cannot change who may see the board', async () => {
+    await as('admin');
+    expect((await call('put', '/lists/' + board, { ...body, visibility: 'public' }, MEMBER)).status).toBe(403);
+  });
 });
 
 test('an npub is stored as the person\'s key, and the card is among theirs', async () => {

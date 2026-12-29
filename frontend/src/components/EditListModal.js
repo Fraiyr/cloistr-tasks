@@ -60,6 +60,7 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
         body: JSON.stringify({
           name: formData.name,
           description: formData.description,
+          clear: list.description && !formData.description.trim() ? ['description'] : [],
           icon: formData.icon || formData.name.charAt(0).toUpperCase(),
           color: formData.color,
           list_type: formData.listType,

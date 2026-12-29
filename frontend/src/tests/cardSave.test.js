@@ -30,6 +30,14 @@ test('an npub is sent as the key', async () => {
   expect(saved[0].assigneePubkey).toBe(THEM);
 });
 
+test('a card saved earlier with an npub is corrected on its next save', async () => {
+  open({ assignee_pubkey: nip19.npubEncode(THEM) });
+  fireEvent.change(screen.getByPlaceholderText('Card title'), { target: { value: 'Launch day' } });
+  save();
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toEqual({ title: 'Launch day', assigneePubkey: THEM, clear: [] });
+});
+
 test('something that is not a key is refused with a reason', async () => {
   open();
   fireEvent.change(assignee(), { target: { value: 'npub1tooshort' } });
@@ -38,13 +46,27 @@ test('something that is not a key is refused with a reason', async () => {
   expect(saved).toEqual([]);
 });
 
-test('clearing the assignee and due date sends blanks', async () => {
-  open({ assignee_pubkey: THEM, due_date: '2027-01-05' });
+test('clearing the assignee and due date says so', async () => {
+  open({ assignee_pubkey: THEM, due_date: '2027-01-05', description: 'words' });
   fireEvent.click(screen.getByText('Clear'));
   fireEvent.change(document.querySelector('input[type=date]'), { target: { value: '' } });
   save();
   await waitFor(() => expect(saved).toHaveLength(1));
-  expect(saved[0]).toMatchObject({ assigneePubkey: null, dueDate: null });
+  expect(saved[0].clear.sort()).toEqual(['assigneePubkey', 'dueDate']);
+});
+
+test('only what was changed is sent, so another person\'s edits survive', async () => {
+  open({ description: 'words' });
+  const title = screen.getByPlaceholderText('Card title');
+  fireEvent.change(title, { target: { value: 'Launch day' } });
+  save();
+  await waitFor(() => expect(onCardUpdated).toHaveBeenCalled());
+  expect(saved[0]).toEqual({ title: 'Launch day', clear: [] });
+  // And measured from the last save, not from when the card was opened.
+  fireEvent.change(title, { target: { value: 'Launch' } });
+  save();
+  await waitFor(() => expect(saved).toHaveLength(2));
+  expect(saved[1]).toEqual({ title: 'Launch', clear: [] });
 });
 
 test('a failed save says so and keeps the changes', async () => {
