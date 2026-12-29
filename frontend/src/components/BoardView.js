@@ -51,7 +51,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
     if (tags.length) p.set('tags', tags.join(',')); else p.delete('tags');
     const qs = p.toString();
     const newUrl = window.location.pathname + (qs ? '?' + qs : '');
-    window.history.replaceState(null, '', newUrl);
+    window.history.replaceState(window.history.state, '', newUrl);
   }, []);
 
   const isFiltering = filterText || filterAssignee || filterOpener || filterTags.length > 0;
@@ -772,8 +772,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
           }}
           onDelete={() => {
             setShowEditBoard(false);
-            onClose();
-            if (onListDeleted) onListDeleted(list.id);
+            onListDeleted(list);
           }}
           apiCall={apiCall}
           user={user}

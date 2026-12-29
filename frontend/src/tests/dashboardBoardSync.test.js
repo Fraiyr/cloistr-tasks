@@ -87,9 +87,10 @@ describe('dashboard follows changes made in board settings', () => {
     const form = await openSettings('Alpha');
     fireEvent.click(within(form).getByRole('button', { name: 'Delete List' }));
 
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Failed to delete list'));
+    // The server is told once Undo has run out.
+    expect(await screen.findByText('"Alpha" could not be deleted.', {}, { timeout: 12_000 })).toBeTruthy();
     expect(tile('Alpha')).not.toBeNull();
-  });
+  }, 15_000);
 
   test('a renamed board shows its new name', async () => {
     render(<AuthenticatedApp />);

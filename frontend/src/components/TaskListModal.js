@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import TaskItem from './TaskItem';
 import AddTaskModal from './AddTaskModal';
 import EditTaskModal from './EditTaskModal';
@@ -7,7 +7,7 @@ import DragDropList from './DragDropList';
 import { canAdminList, canWriteList } from '../lib/accessHelpers';
 import { useEscapeKey } from '../lib/escapeKey';
 
-function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated }) {
+function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete, initialTemplateId }) {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -18,6 +18,8 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated }) {
   const [filterPriority, setFilterPriority] = useState('all');
   const [filterLabelId, setFilterLabelId] = useState('');
   const [availableLabels, setAvailableLabels] = useState([]);
+  // A task clicked on the dashboard opens once the list has loaded.
+  const pendingTemplateId = useRef(initialTemplateId);
 
   useEscapeKey(onClose);
 
@@ -46,6 +48,9 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated }) {
       if (response.ok) {
         const data = await response.json();
         setTasks(data);
+        const wanted = pendingTemplateId.current;
+        pendingTemplateId.current = null;
+        if (wanted && canWriteList(list)) setSelectedTask(data.find(t => t.template_id === wanted) || null);
       } else {
         setError('Failed to load tasks');
       }
@@ -173,9 +178,12 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated }) {
   });
   const isFiltering = filterText !== '' || filterPriority !== 'all' || filterLabelId !== '';
 
+  // One dialog at a time: the list steps aside while a form is open over it.
+  const covered = showAddTask || selectedTask || showEditList;
+
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal large" onClick={e => e.stopPropagation()}>
+      <div className="modal large" style={covered ? { display: 'none' } : undefined} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <div className="list-info">
             <div 
@@ -196,7 +204,7 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated }) {
                 onClick={() => setShowEditList(true)}
                 title="Edit List"
               >
-                ✎
+                ✎ Edit list
               </button>
             )}
           </div>
@@ -336,8 +344,7 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated }) {
           }}
           onDelete={() => {
             setShowEditList(false);
-            onClose();
-            if (onTasksUpdated) onTasksUpdated();
+            onDelete(list);
           }}
           apiCall={apiCall}
         />
