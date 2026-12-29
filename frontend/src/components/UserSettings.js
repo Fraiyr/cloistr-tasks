@@ -8,6 +8,13 @@ import {
 } from '../lib/push';
 import { useEscapeKey } from '../lib/escapeKey';
 
+// Every zone the browser knows, with the saved one and this device's own first.
+function timezoneOptions(saved) {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const all = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [];
+  return [...new Set([saved, here, 'UTC', ...all])].filter(Boolean);
+}
+
 function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSettingsUpdate }) {
   const [localSettings, setLocalSettings] = useState({
     previewTaskCount: 5,
@@ -92,33 +99,14 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
         onSettingsUpdate();
         onClose();
       } else {
-        alert('Failed to save settings');
+        const err = await response.json().catch(() => ({}));
+        alert(err.error || 'Failed to save settings');
       }
     } catch (error) {
       console.error('Error saving settings:', error);
       alert('Error saving settings');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleManualReset = async () => {
-    if (!window.confirm('Are you sure you want to reset all tasks? This will create new task instances for today.')) {
-      return;
-    }
-
-    try {
-      const response = await apiCall('/user/reset', { method: 'POST' });
-      if (response.ok) {
-        const result = await response.json();
-        alert('Manual reset completed! ' + result.tasksCreated + ' tasks created.');
-        onSettingsUpdate();
-      } else {
-        alert('Failed to reset tasks');
-      }
-    } catch (error) {
-      console.error('Error during manual reset:', error);
-      alert('Error during manual reset');
     }
   };
 
@@ -200,11 +188,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
     });
   };
 
-  const timezones = [
-    'UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
-    'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Asia/Tokyo', 'Asia/Shanghai',
-    'Australia/Sydney', 'Pacific/Auckland'
-  ];
+  const timezones = timezoneOptions(localSettings.resetTimezone);
 
   const weekdays = [
     { value: 'sunday', label: 'Sunday' },
@@ -307,8 +291,9 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                   </div>
                   
                   <div className="form-group">
-                    <label>Timezone</label>
+                    <label htmlFor="reset-timezone">Timezone</label>
                     <select
+                      id="reset-timezone"
                       value={localSettings.resetTimezone}
                       onChange={(e) => setLocalSettings({
                         ...localSettings, 
@@ -535,22 +520,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                 <small>Creates a private URL you can paste into your calendar app.</small>
               </div>
             )}
-          </div>
-
-          {/* Manual Actions */}
-          <div className="settings-section">
-            <h3>Manual Actions</h3>
-            
-            <div className="form-group">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleManualReset}
-              >
-                Reset Tasks Now
-              </button>
-              <small>Create today's tasks immediately (if not already created)</small>
-            </div>
           </div>
         </div>
 

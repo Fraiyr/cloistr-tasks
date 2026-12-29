@@ -34,6 +34,7 @@ vi.mock('../lib/push', () => ({
 }));
 
 import AuthenticatedApp from '../components/AuthenticatedApp';
+import AddListModal from '../components/AddListModal';
 
 beforeEach(() => {
   server.puts = [];
@@ -63,4 +64,25 @@ test('no switch is offered for something that does not exist', async () => {
   expect(screen.queryByLabelText(/Automatically create daily tasks/)).toBeNull();
   // The one that works is still there.
   expect(screen.queryByLabelText(/Push notifications for board activity/)).not.toBeNull();
+});
+
+test('the timezone list includes the saved zone and others beyond the big cities', async () => {
+  server.profile.reset_timezone = 'America/Phoenix';
+  await open();
+  const zones = [...screen.getByLabelText('Timezone').options].map(o => o.value);
+  expect(screen.getByLabelText('Timezone').value).toBe('America/Phoenix');
+  expect(zones).toContain('Asia/Tokyo');
+  expect(zones).toContain('America/Halifax');
+  expect(new Set(zones).size).toBe(zones.length);
+});
+
+test('a new list follows the reset time in Settings unless given its own', async () => {
+  const sent = [];
+  const apiCall = async (_url, options) => { sent.push(JSON.parse(options.body)); return { ok: true, json: async () => ({}) }; };
+  const { container } = render(<AddListModal onClose={() => {}} onSave={() => {}} apiCall={apiCall} />);
+  fireEvent.change(container.querySelector('input[type="text"]'), { target: { value: 'Chores' } });
+  expect(screen.getByLabelText(/Reset time/).value).toBe('');
+  fireEvent.submit(container.querySelector('form'));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0].reset_time).toBe('');
 });
