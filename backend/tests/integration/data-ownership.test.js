@@ -137,7 +137,7 @@ describe('importing it back', () => {
   });
 
   test.each([
-    ['a comment', { board_comments: [{ id: 1, list_id: 1, card_id: null, body: 'x'.repeat(100_001) }] }, 'body'],
+    ['a comment', { board_comments: [{ id: 1, list_id: 1, card_id: null, body: 'x'.repeat(102_401) }] }, 'body'],
     ['a card title', { board_cards: [{ id: 1, list_id: 1, column_id: 1, title: 'x'.repeat(8193) }] }, 'title'],
     ['a label name', { labels: [{ id: 1, name: 'x'.repeat(2001) }] }, 'name'],
   ])('%s that is too long refuses the whole file and adds nothing', async (_n, extra, field) => {
@@ -158,14 +158,20 @@ describe('importing it back', () => {
   });
 });
 
-test('writing or editing a comment has the same length limit as import', async () => {
-  // Spread over JSON's 100 KB request limit, so it is our check that answers.
-  const url = `/api/boards/${board.id}/cards/${card.id}/comments`;
-  const made = await post(OWNER, url, { body: 'short' });
-  const long = 'x'.repeat(100_001);
-  for (const [method, to] of [['post', url], ['post', `/api/boards/${board.id}/comments`], ['put', `/api/boards/${board.id}/comments/${made.id}`]]) {
-    const res = await request[method](to).set('Authorization', auth(OWNER)).send({ body: long });
-    expect([method, res.status]).toEqual([method, 400]);
-    expect(res.body.error).toContain('body');
-  }
+test('the longest texts that can be saved survive export and import', async () => {
+  const board2 = await post(STRANGER, '/api/lists', { name: 'Long texts', list_type: 'board' });
+  const { columns } = (await request.get(`/api/boards/${board2.id}`).set('Authorization', auth(STRANGER))).body;
+  const made = await post(STRANGER, `/api/boards/${board2.id}/cards`, { columnId: columns[0].id, title: 'Long' });
+  // As much as fits beside the JSON around it in one 102,400-byte request.
+  const fits = 'x'.repeat(102_400 - JSON.stringify({ description: '' }).length);
+  const saved = await request.put(`/api/boards/${board2.id}/cards/${made.id}`).set('Authorization', auth(STRANGER)).send({ description: fits });
+  expect(saved.status).toBe(200);
+  await post(STRANGER, `/api/boards/${board2.id}/cards/${made.id}/comments`, { body: 'x'.repeat(102_400 - JSON.stringify({ body: '' }).length) });
+
+  const res = await importFor(STRANGER, await exportFor(STRANGER));
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+
+  // One character more does not fit in a request at all.
+  const over = await request.post(`/api/boards/${board2.id}/cards/${made.id}/comments`).set('Authorization', auth(STRANGER)).send({ body: 'x'.repeat(102_400) });
+  expect(over.status).toBe(413);
 });

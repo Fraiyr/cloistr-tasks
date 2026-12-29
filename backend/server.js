@@ -30,9 +30,9 @@ dotenv.config();
 // NIP-98 HTTP Auth. The only event kind /api/auth/verify will accept.
 const AUTH_EVENT_KIND = 27235;
 
-// long_text is just under the 100 KB request limit, so nothing already stored
-// through the API is longer than it and every export can be imported back.
-const FIELD_LIMITS = { name: 8192, title: 8192, label_name: 2000, long_text: 100_000 };
+// long_text equals the request limit (express.json's 100 KB = 102,400 bytes), so
+// nothing saved through the API can be longer and every export imports back.
+const FIELD_LIMITS = { name: 8192, title: 8192, label_name: 2000, long_text: 102_400 };
 
 function fieldTooLong(value, field, limit) {
   if (value != null && String(value).length > limit) {
