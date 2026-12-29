@@ -105,7 +105,7 @@ wires them; the fleet's own board tooling.
 | R37 | The activity drawer shows who created, moved or deleted cards and who commented, newest first. | INT:board-activity.test.js; FE:boardView.test.js › activity feed panel | PASS |
 | R38 | Every card has its own link `/card/<id>`; opening it signed out survives sign-in and opens the card; a missing or hidden card gives one clear message. "Copy link" is on the card and in its right-click menu. | E2E:card-deeplink.mjs; FE:cardLink.test.js | PASS (open, copy link, missing card message); survives sign-in NOT CHECKED |
 | R39 | A board owner can set a board public or private. | BE:boardEnhancements.test.js › visibility update; FE:publicBoard.test.js | PASS |
-| R40 | Anyone can open a public board's page without signing in; a private board's page gives one plain message and no data. | INT:public-board-page.test.js; FE:publicBoard.test.js | PARTIAL FAIL: a public board opens signed out; a private one leaks nothing, but at /board/<id> the visitor only sees the sign-in dialog |
+| R40 | Anyone can open a public board's page without signing in; a private board's page gives one plain message and no data. | INT:public-board-page.test.js; FE:publicBoard.test.js | PARTIAL: a public board opens signed out PASS; a private board at /public/board/<id> NOT CHECKED (the walk used the wrong address) |
 | R41 | Other Cloistr apps can list a user's cards across all boards (GET /api/cards). | INT:cards-across-boards.test.js | pending |
 
 ### Sharing between accounts
