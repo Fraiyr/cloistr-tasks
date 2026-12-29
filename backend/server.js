@@ -156,9 +156,22 @@ app.use(express.json());
 app.use(metricsMiddleware);
 
 // User sync/creation function for Nostr users
-async function syncUser(userInfo) {
+//
+// Page loads call this too, and a write there makes the person wait for the
+// database to save it. So outside sign-in (always = true) it only reads, unless
+// the user or their settings are missing or last_login is over an hour old.
+async function syncUser(userInfo, { always = false } = {}) {
   try {
     const pubkey = userInfo.pubkey || userInfo.id;
+
+    if (!always) {
+      const seen = await pool.query(`
+        SELECT 1 FROM users u JOIN user_settings us ON us.user_id = u.id
+        WHERE u.id = $1 AND u.last_login > NOW() - INTERVAL '1 hour'
+      `, [pubkey]);
+      if (seen.rows.length > 0) return true;
+    }
+
     console.log('Syncing Nostr user:', pubkey);
 
     // Upsert user using pubkey as primary identifier
@@ -379,7 +392,7 @@ app.post('/api/auth/verify', async (req, res) => {
       id: signedEvent.pubkey
     };
 
-    const synced = await syncUser(userInfo);
+    const synced = await syncUser(userInfo, { always: true });
     if (!synced) {
       return res.status(500).json({ error: 'Failed to sync user data' });
     }
