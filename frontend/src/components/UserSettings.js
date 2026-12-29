@@ -18,9 +18,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
     resetTimezone: 'UTC',
     resetDays: 'daily',
     customResetDays: [],
-    autoCreateTasks: true,
-    notificationEmail: false,
-    notificationBrowser: true,
     ...userSettings
   });
   const [loading, setLoading] = useState(false);
@@ -28,9 +25,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
   const [icalLoading, setIcalLoading] = useState(false);
   const [icalCopied, setIcalCopied] = useState(false);
 
-  // Push notifications (board activity): separate from the
-  // localSettings.notificationBrowser preference above, which is just a
-  // stored flag. This tracks the ACTUAL browser subscription state —
+  // Push notifications (board activity): the ACTUAL browser subscription state —
   // Notification permission + an active PushSubscription — since that's
   // what determines whether notifications will really arrive.
   const [pushSupported] = useState(isPushSupported());
@@ -88,10 +83,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
           reset_time: localSettings.resetTime,
           reset_timezone: localSettings.resetTimezone,
           reset_days: localSettings.resetDays,
-          custom_reset_days: localSettings.customResetDays,
-          auto_create_tasks: localSettings.autoCreateTasks,
-          notification_email: localSettings.notificationEmail,
-          notification_browser: localSettings.notificationBrowser
+          custom_reset_days: localSettings.customResetDays
         })
       });
       
@@ -371,20 +363,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                     </div>
                   </div>
                 )}
-
-                <div className="form-group">
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={localSettings.autoCreateTasks}
-                      onChange={(e) => setLocalSettings({
-                        ...localSettings, 
-                        autoCreateTasks: e.target.checked
-                      })}
-                    />
-                    Automatically create daily tasks from templates
-                  </label>
-                </div>
               </React.Fragment>
             )}
           </div>
@@ -392,34 +370,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
           {/* Notification Settings */}
           <div className="settings-section">
             <h3>Notifications</h3>
-            
-            <div className="form-group">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={localSettings.notificationEmail}
-                  onChange={(e) => setLocalSettings({
-                    ...localSettings, 
-                    notificationEmail: e.target.checked
-                  })}
-                />
-                Email notifications
-              </label>
-            </div>
-
-            <div className="form-group">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={localSettings.notificationBrowser}
-                  onChange={(e) => setLocalSettings({
-                    ...localSettings, 
-                    notificationBrowser: e.target.checked
-                  })}
-                />
-                Browser notifications
-              </label>
-            </div>
 
             <div className="form-group">
               <label className="checkbox-label">

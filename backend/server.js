@@ -451,6 +451,17 @@ app.get('/api/auth/token-info', authenticateToken, async (req, res) => {
   }
 });
 
+// user_settings.custom_reset_days holds weekday numbers (0 = Sunday), which the
+// reset reads; the Settings form speaks day names.
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const weekdayNumbers = (days) => (Array.isArray(days)
+  ? days.map(d => (Number.isInteger(d) ? d : WEEKDAYS.indexOf(d))).filter(n => n >= 0 && n <= 6)
+  : null);
+const withWeekdayNames = (row) => ({
+  ...row,
+  custom_reset_days: (row.custom_reset_days || []).map(n => WEEKDAYS[n]),
+});
+
 // Get current user profile and settings
 app.get('/api/user/profile', authenticateToken, async (req, res) => {
   try {
@@ -466,7 +477,7 @@ app.get('/api/user/profile', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    res.json(result.rows[0]);
+    res.json(withWeekdayNames(result.rows[0]));
   } catch (error) {
     console.error('Error fetching user profile:', error);
     res.status(500).json({ error: 'Failed to fetch user profile' });
@@ -487,8 +498,11 @@ app.put('/api/user/settings', authenticateToken, async (req, res) => {
       auto_create_tasks,
       theme,
       notification_email,
-      notification_browser
+      notification_browser,
+      preview_task_count,
+      show_completed_in_preview
     } = req.body;
+    const previewCount = toIntOrNull(preview_task_count);
 
     const result = await pool.query(`
       UPDATE user_settings SET
@@ -501,15 +515,19 @@ app.put('/api/user/settings', authenticateToken, async (req, res) => {
         theme = COALESCE($8, theme),
         notification_email = COALESCE($9, notification_email),
         notification_browser = COALESCE($10, notification_browser),
+        preview_task_count = COALESCE($11, preview_task_count),
+        show_completed_in_preview = COALESCE($12, show_completed_in_preview),
         updated_at = NOW()
       WHERE user_id = $1
       RETURNING *
     `, [
       req.user.id, reset_enabled, reset_time, reset_timezone, reset_days,
-      custom_reset_days, auto_create_tasks, theme, notification_email, notification_browser
+      weekdayNumbers(custom_reset_days), auto_create_tasks, theme, notification_email, notification_browser,
+      previewCount === null ? null : Math.min(20, Math.max(1, previewCount)),
+      show_completed_in_preview
     ]);
 
-    res.json(result.rows[0]);
+    res.json(withWeekdayNames(result.rows[0]));
   } catch (error) {
     console.error('Error updating user settings:', error);
     res.status(500).json({ error: 'Failed to update user settings' });
