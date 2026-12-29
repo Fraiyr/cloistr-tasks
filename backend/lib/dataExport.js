@@ -60,6 +60,10 @@ export async function buildExport(pool, userId) {
              COALESCE(imported_author_pubkey, author_pubkey) AS author_pubkey,
              assignee_pubkey, sort_order, created_at
       FROM board_cards WHERE list_id = ANY($1) ORDER BY list_id, sort_order`),
+    board_card_links: await rows(`
+      SELECT cl.card_id, cl.url, cl.title, cl.added_by, cl.created_at FROM card_links cl
+      JOIN board_cards bc ON bc.id = cl.card_id
+      WHERE bc.list_id = ANY($1) ORDER BY cl.id`),
     board_comments: await rows(`
       SELECT id, list_id, card_id, parent_comment_id, author_pubkey, author_label, body,
              created_at, updated_at

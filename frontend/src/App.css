@@ -2772,3 +2772,27 @@ body {
   justify-content: space-between;
   gap: 1rem;
 }
+
+/* Links on a card */
+.card-link {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--primary);
+}
+
+.card-link-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.card-links-note {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.card-links-error {
+  color: var(--danger, #dc2626);
+}

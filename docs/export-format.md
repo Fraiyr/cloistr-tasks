@@ -18,6 +18,7 @@ program that reads JSON can use it, and "Import Data" reads it back.
 | `task_history` | task per day | `completed_at` is empty if it was not ticked that day |
 | `board_columns` | column | `is_done`: cards here count as finished |
 | `board_cards` | card | `author_pubkey`: who opened it. `priority`: 1 (highest) to 10 |
+| `board_card_links` | link on a card | `url` is an `https` address. `title` may be empty |
 | `board_comments` | comment | `card_id` is empty for a comment on the board itself |
 | `board_tags`, `board_card_tags` | tag; tag on a card | |
 | `board_checklists` | checklist item | |

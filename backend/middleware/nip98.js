@@ -11,10 +11,14 @@
  * at most 60 seconds from now, and each event id is accepted once (recorded
  * in nip98_seen_events, so the guard holds across backend replicas).
  *
- * Deliberately wired onto ONE endpoint (GET /api/cards) via
- * authenticateTokenOrNip98. Every other endpoint stays JWT-only.
+ * A request with a body must also carry the tag `payload`: the hex SHA-256 of
+ * the exact bytes sent, so the signature covers what is being asked for.
+ *
+ * Deliberately wired onto GET /api/cards and /api/cards/:cardId/links only,
+ * via authenticateTokenOrNip98. Every other endpoint stays JWT-only.
  */
 
+import crypto from 'crypto';
 import { verifyEvent } from 'nostr-tools/pure';
 import { authenticateToken } from './auth.js';
 
@@ -53,7 +57,7 @@ const tag = (event, name) => {
  * Check everything except replay. Returns the signer's pubkey, or a string
  * reason prefixed with "!" (kept out of responses; logged only).
  */
-export function checkNip98Event(event, { url, method, now = Math.floor(Date.now() / 1000) }) {
+export function checkNip98Event(event, { url, method, body, now = Math.floor(Date.now() / 1000) }) {
   if (!event) return '!malformed';
   if (event.kind !== NIP98_KIND) return '!wrong kind';
   if (typeof event.created_at !== 'number' || Math.abs(now - event.created_at) > NIP98_WINDOW_SECONDS) {
@@ -61,6 +65,7 @@ export function checkNip98Event(event, { url, method, now = Math.floor(Date.now(
   }
   if (tag(event, 'u') !== url) return '!wrong url';
   if (String(tag(event, 'method') || '').toUpperCase() !== method.toUpperCase()) return '!wrong method';
+  if (body?.length && tag(event, 'payload') !== crypto.createHash('sha256').update(body).digest('hex')) return '!wrong payload';
   let valid = false;
   try { valid = verifyEvent(event); } catch { valid = false; }
   if (!valid) return '!bad signature';
@@ -93,7 +98,7 @@ export function authenticateTokenOrNip98(getPool) {
     if (!/^Nostr\s/.test(header)) return authenticateToken(req, res, next);
 
     const event = parseNip98Header(header);
-    const result = checkNip98Event(event, { url: expectedRequestUrl(req), method: req.method });
+    const result = checkNip98Event(event, { url: expectedRequestUrl(req), method: req.method, body: req.rawBody });
     if (result.startsWith('!')) {
       console.warn('NIP-98 rejected:', result.slice(1));
       return res.status(401).json({ error: 'Invalid NIP-98 authorization' });

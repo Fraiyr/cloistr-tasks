@@ -469,6 +469,11 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
                   {card.checklist.done}/{card.checklist.total}
                 </span>
               )}
+              {card.link_count > 0 && (
+                <span className="board-card-checklist-badge" title={card.link_count + (card.link_count === 1 ? ' link' : ' links')}>
+                  🔗 {card.link_count}
+                </span>
+              )}
               {card.tags && card.tags.length > 0 && (
                 <div className="board-card-tags">
                   {card.tags.map(tag => (
