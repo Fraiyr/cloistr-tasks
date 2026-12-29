@@ -32,4 +32,4 @@ program that reads JSON can use it, and "Import Data" reads it back.
   wrote them, because a file can claim anything.
 - The largest file accepted is 25 MB. Names and titles can be up to 8,192
   characters (labels 2,000), and descriptions, comments and checklist items up
-  to 100,000. A file that goes over is refused and nothing is added.
+  to 102,400. A file that goes over is refused and nothing is added.
