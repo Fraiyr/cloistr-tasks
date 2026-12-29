@@ -437,7 +437,9 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                           method: 'POST',
                           body: JSON.stringify(data),
                         });
-                        if (res.ok) {
+                        if (res.status === 413) {
+                          alert('That file is too large. The limit is 25 MB.');
+                        } else if (res.ok) {
                           const result = await res.json();
                           const s = result.stats;
                           alert(`Imported ${s.lists} lists and boards, ${s.templates} tasks, ${s.board_cards} cards and ${s.comments} comments.`

@@ -25,8 +25,11 @@ program that reads JSON can use it, and "Import Data" reads it back.
 ## What import does differently
 
 - Everything is added as new lists and boards that you own. Nothing you already
-  have is changed, except that a label with the same name takes the file's colour.
+  have is changed: a label with the same name as one of yours is not added, and
+  imported tasks use yours.
 - Imported boards are private and shared with nobody.
 - Comments are stored as yours, labelled with the key of the person the file says
   wrote them, because a file can claim anything.
-- The largest file accepted is 25 MB.
+- The largest file accepted is 25 MB. Names and titles can be up to 8,192
+  characters (labels 2,000), and descriptions, comments and checklist items up
+  to 100,000. A file that goes over is refused and nothing is added.

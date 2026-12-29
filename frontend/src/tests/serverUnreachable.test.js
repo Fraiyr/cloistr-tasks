@@ -92,11 +92,41 @@ describe.each(Object.entries(down))('server down on load: %s', (_name, fail) => 
   });
 });
 
-test('a rejected sign-in still goes to the sign-in screen', async () => {
-  answers['/auth/token-info'] = () => reply(401);
+test.each([400, 401, 403])('a sign-in refused with %i goes to the sign-in screen', async (status) => {
+  answers['/auth/token-info'] = () => reply(status);
   render(<App />);
   expect(await screen.findByText('sign-in screen')).toBeTruthy();
   expect(localStorage.getItem('access_token')).toBeNull();
+});
+
+describe('renewing the sign-in in the background', () => {
+  const renewals = () => global.fetch.mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh')).length;
+  const openWithFourMinutesLeft = async () => {
+    localStorage.setItem('token_expiry', new Date(Date.now() + 4 * 60_000).toISOString());
+    render(<App />);
+    await screen.findByText('Plans');
+  };
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  test('a server that is down is retried a few times, not forever, and the sign-in is kept', async () => {
+    answers['/auth/refresh'] = () => reply(502);
+    await openWithFourMinutesLeft();
+    await vi.advanceTimersByTimeAsync(2 * 60_000 + 500);
+    expect(renewals()).toBe(1);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(renewals()).toBe(6);
+    expect(localStorage.getItem('access_token')).toBe('tok');
+    expect(shared.cleared).toBe(0);
+  });
+
+  test.each([400, 403])('a renewal refused with %i signs out and does not retry', async (status) => {
+    answers['/auth/refresh'] = () => reply(status);
+    await openWithFourMinutesLeft();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(renewals()).toBe(1);
+    expect(localStorage.getItem('access_token')).toBeNull();
+  });
 });
 
 test('a board tile does not claim to have no tasks', async () => {

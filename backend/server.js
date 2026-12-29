@@ -30,7 +30,9 @@ dotenv.config();
 // NIP-98 HTTP Auth. The only event kind /api/auth/verify will accept.
 const AUTH_EVENT_KIND = 27235;
 
-const FIELD_LIMITS = { name: 8192, title: 8192, label_name: 2000 };
+// long_text is just under the 100 KB request limit, so nothing already stored
+// through the API is longer than it and every export can be imported back.
+const FIELD_LIMITS = { name: 8192, title: 8192, label_name: 2000, long_text: 100_000 };
 
 function fieldTooLong(value, field, limit) {
   if (value != null && String(value).length > limit) {
@@ -1633,6 +1635,29 @@ app.get('/api/user/export', authenticateToken, async (req, res) => {
 const importedDate = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : null);
 const importedPubkey = (v) => (/^[0-9a-f]{64}$/.test(v) ? v : null);
 
+// The same limits the forms have, for each text field in an import file.
+const IMPORT_TEXT_LIMITS = {
+  lists: { name: 'name', description: 'long_text' },
+  templates: { name: 'name', description: 'long_text' },
+  labels: { name: 'label_name' },
+  board_columns: { name: 'name' },
+  board_tags: { name: 'name' },
+  board_cards: { title: 'title', description: 'long_text' },
+  board_comments: { body: 'long_text' },
+  board_checklists: { text: 'long_text' },
+};
+function importTooLong(data) {
+  for (const [table, fields] of Object.entries(IMPORT_TEXT_LIMITS)) {
+    for (const row of (data[table] || [])) {
+      for (const [field, limit] of Object.entries(fields)) {
+        const err = fieldTooLong(row[field], `${table} ${field}`, FIELD_LIMITS[limit]);
+        if (err) return err;
+      }
+    }
+  }
+  return null;
+}
+
 // Import user data from a JSON export.
 // Additive: creates new lists/templates alongside existing ones.
 app.post('/api/user/import', authenticateToken, async (req, res) => {
@@ -1643,10 +1668,12 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
     if (!data || data.version !== 1) {
       return res.status(400).json({ error: 'Invalid export format (expected version 1)' });
     }
+    const tooLong = importTooLong(data);
+    if (tooLong) return res.status(400).json(tooLong);
 
     const client = await pool.connect();
     const stats = {
-      lists: 0, templates: 0, labels: 0, board_columns: 0, board_cards: 0, comments: 0,
+      lists: 0, templates: 0, labels: 0, labels_skipped: 0, board_columns: 0, board_cards: 0, comments: 0,
       // Importing never invites anyone: the person shares again if they want to.
       shares_not_restored: (data.shares || []).length,
     };
@@ -1663,16 +1690,24 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
       const tagIdMap = {};
 
       // Import labels first (templates reference them).
+      // A label the person already has is used as it is, colour included.
       for (const label of (data.labels || [])) {
-        const result = await client.query(
+        const added = await client.query(
           `INSERT INTO labels (user_id, name, color)
            VALUES ($1, $2, $3)
-           ON CONFLICT (user_id, name) DO UPDATE SET color = EXCLUDED.color
+           ON CONFLICT (user_id, name) DO NOTHING
            RETURNING id`,
           [userId, label.name, label.color],
         );
-        labelIdMap[label.id] = result.rows[0].id;
-        stats.labels++;
+        if (added.rows.length) {
+          labelIdMap[label.id] = added.rows[0].id;
+          stats.labels++;
+        } else {
+          const existing = await client.query(
+            'SELECT id FROM labels WHERE user_id = $1 AND name = $2', [userId, label.name]);
+          labelIdMap[label.id] = existing.rows[0].id;
+          stats.labels_skipped++;
+        }
       }
 
       // Import lists.
@@ -2587,6 +2622,8 @@ app.post('/api/boards/:listId/cards/:cardId/comments', authenticateToken, async 
 
     const { body, authorLabel, externalSource, externalId } = req.body;
     if (!body || !body.trim()) return res.status(400).json({ error: 'Comment body is required' });
+    const bodyErr = fieldTooLong(body, 'body', FIELD_LIMITS.long_text);
+    if (bodyErr) return res.status(400).json(bodyErr);
 
     const parentCommentId = toIntOrNull(req.body.parentCommentId);
 
@@ -2647,6 +2684,8 @@ app.put('/api/boards/:listId/comments/:commentId', authenticateToken, async (req
     const { commentId } = req.params;
     const { body } = req.body;
     if (!body || !body.trim()) return res.status(400).json({ error: 'Comment body is required' });
+    const bodyErr = fieldTooLong(body, 'body', FIELD_LIMITS.long_text);
+    if (bodyErr) return res.status(400).json(bodyErr);
 
     // Only the comment author can edit.
     const result = await pool.query(`
@@ -2734,6 +2773,8 @@ app.post('/api/boards/:listId/comments', authenticateToken, async (req, res) => 
 
     const { body, authorLabel, parentCommentId, externalSource, externalId } = req.body;
     if (!body || !body.trim()) return res.status(400).json({ error: 'Comment body is required' });
+    const bodyErr = fieldTooLong(body, 'body', FIELD_LIMITS.long_text);
+    if (bodyErr) return res.status(400).json(bodyErr);
 
     const parsedParent = toIntOrNull(parentCommentId);
 
@@ -3205,6 +3246,9 @@ app.use((error, req, res, next) => {
   // the per-field checks for any bounded column the migration did not widen.
   if (error.code === '22001') {
     return res.status(400).json({ error: 'A value was too long for its column' });
+  }
+  if (error.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'That is too large to send' });
   }
   console.error('Unhandled error:', error);
   res.status(500).json({ error: 'Internal server error' });
