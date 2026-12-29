@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import renderMarkdown from '../lib/renderMarkdown';
 import { cardUrl, copyText } from '../lib/cardLink';
-import { commentAuthor } from '../lib/pubkeyDisplay';
+import { commentAuthor, parsePubkeyInput } from '../lib/pubkeyDisplay';
 import { useEscapeKey } from '../lib/escapeKey';
 
 // The author's name comes from the key that signed in to post the comment.
@@ -33,6 +33,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
   const [editingCommentBody, setEditingCommentBody] = useState('');
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [saveError, setSaveError] = useState(null);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [expandedCommentId, setExpandedCommentId] = useState(null);
   const [showManageTags, setShowManageTags] = useState(false);
@@ -87,6 +88,13 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
 
   const handleSave = async () => {
     if (!dirty) return;
+    setSaveError(null);
+    const typed = assigneePubkey.trim();
+    const assignee = typed === card.assignee_pubkey ? typed : parsePubkeyInput(typed);
+    if (typed && !assignee) {
+      setSaveError('The assignee is not a valid npub or key. Check that it was copied in full.');
+      return;
+    }
     setSaving(true);
     try {
       const response = await apiCall('/boards/' + listId + '/cards/' + card.id, {
@@ -96,15 +104,19 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
           description: description.trim() || null,
           priority,
           dueDate: dueDate || null,
-          assigneePubkey: assigneePubkey.trim() || null,
+          assigneePubkey: assignee || null,
         }),
       });
       if (response.ok) {
+        setAssigneePubkey(assignee || '');
         setDirty(false);
         onCardUpdated();
+      } else {
+        setSaveError('Your changes were not saved. Try again in a moment.');
       }
     } catch (err) {
       console.error('Error saving card:', err);
+      setSaveError('Your changes were not saved. Try again in a moment.');
     } finally {
       setSaving(false);
     }
@@ -605,6 +617,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
         </div>
 
         {/* Save / Delete actions */}
+        {saveError && <p role="alert" style={{ color: 'var(--danger, #dc2626)' }}>{saveError}</p>}
         {canWrite && (
           <div className="modal-actions">
             {dirty && (
