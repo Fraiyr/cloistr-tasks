@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import InstallSection from './InstallSection';
 import {
   isPushSupported,
   getPermissionState,
@@ -390,6 +391,8 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
               )}
             </div>
           </div>
+
+          <InstallSection />
 
           {/* Data Export/Import */}
           <div className="settings-section">
