@@ -14,6 +14,7 @@ import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js'
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
+import { startTodayQuietly } from './lib/dailyTasks.js';
 
 // Import nostr-tools for signature verification
 import { verifyEvent, getPublicKey } from 'nostr-tools/pure';
@@ -577,6 +578,8 @@ app.delete('/api/push/subscribe', authenticateToken, async (req, res) => {
 app.get('/api/lists', authenticateToken, async (req, res) => {
   try {
     await syncUser(req.user);
+    // First load of a new day creates today's tasks, so the counts are right.
+    await startTodayQuietly(pool, req.user.id);
 
     const result = await pool.query(`
       SELECT l.*,
@@ -610,6 +613,8 @@ app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
     if (!access) {
       return res.status(404).json({ error: 'List not found' });
     }
+
+    await startTodayQuietly(pool, req.user.id, listId);
 
     const result = await pool.query(`
       SELECT t.*,
