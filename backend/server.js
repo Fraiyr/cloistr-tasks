@@ -2622,8 +2622,6 @@ app.post('/api/boards/:listId/cards/:cardId/comments', authenticateToken, async 
 
     const { body, authorLabel, externalSource, externalId } = req.body;
     if (!body || !body.trim()) return res.status(400).json({ error: 'Comment body is required' });
-    const bodyErr = fieldTooLong(body, 'body', FIELD_LIMITS.long_text);
-    if (bodyErr) return res.status(400).json(bodyErr);
 
     const parentCommentId = toIntOrNull(req.body.parentCommentId);
 
@@ -2684,8 +2682,6 @@ app.put('/api/boards/:listId/comments/:commentId', authenticateToken, async (req
     const { commentId } = req.params;
     const { body } = req.body;
     if (!body || !body.trim()) return res.status(400).json({ error: 'Comment body is required' });
-    const bodyErr = fieldTooLong(body, 'body', FIELD_LIMITS.long_text);
-    if (bodyErr) return res.status(400).json(bodyErr);
 
     // Only the comment author can edit.
     const result = await pool.query(`
@@ -2773,8 +2769,6 @@ app.post('/api/boards/:listId/comments', authenticateToken, async (req, res) => 
 
     const { body, authorLabel, parentCommentId, externalSource, externalId } = req.body;
     if (!body || !body.trim()) return res.status(400).json({ error: 'Comment body is required' });
-    const bodyErr = fieldTooLong(body, 'body', FIELD_LIMITS.long_text);
-    if (bodyErr) return res.status(400).json(bodyErr);
 
     const parsedParent = toIntOrNull(parentCommentId);
 
