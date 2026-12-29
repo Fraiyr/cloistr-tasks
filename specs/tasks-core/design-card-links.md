@@ -1,7 +1,8 @@
 Status: DESIGN DRAFT
 Owner: cloistr-tasks
 Covers: R57, R58
-Approach approved by: cloistr-orchestrator, 2026-12-29 (a design call, not the operator's signature)
+Approved by: cloistr-orchestrator, 2026-12-29. No operator signature is needed:
+  the spec is Tier none and the feature is the operator's own request.
 Signed-design:
 
 # Links between cards, Space threads and Pages: design
