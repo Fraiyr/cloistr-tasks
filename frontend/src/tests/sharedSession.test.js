@@ -17,7 +17,7 @@ const nostr = vi.hoisted(() => ({ authState: {}, signer: null }));
 vi.mock('@cloistr/auth', async (original) => ({ ...await original(), useNostrAuth: () => nostr }));
 vi.mock('../lib/nostr', async (original) => ({ ...await original(), waitForNostrExtension: async () => false }));
 
-import { saveSharedSession, getSharedSession, clearSharedSession } from '@cloistr/ui';
+import { saveSharedSession, getSharedSession, clearSharedSession, setActivePubkeyCookie } from '@cloistr/ui';
 import { AuthProvider, useAuth } from '../components/AuthContext';
 
 const ME = 'a'.repeat(64);
@@ -115,5 +115,49 @@ describe.each(Object.entries(SESSIONS))('with a shared %s sign-in', (_name, sess
     await screen.findByText('signed out');
     expect(getSharedSession()).toBeNull();
     await waitFor(() => expect(localStorage.getItem('access_token')).toBeNull());
+  });
+});
+
+describe('renewing the Tasks token', () => {
+  const OTHER = 'b'.repeat(64);
+  // Returns the shared-session cookies written while the token was renewed.
+  const renew = async (meanwhile) => {
+    saveSharedSession(SESSIONS.password);
+    saveToken();
+    let refused = true;
+    answers['/lists'] = () => (refused ? reply(401, { action: 'login_required' }) : reply(200, []));
+    answers['/auth/refresh'] = () => { refused = false; return reply(200, { access_token: 'renewed', expires_at: later() }); };
+    show();
+    await screen.findByText('signed in');
+    meanwhile();
+    const writes = vi.spyOn(document, 'cookie', 'set');
+    fireEvent.click(screen.getByText('Load'));
+    await waitFor(() => expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/lists'))).toHaveLength(2));
+    expect(localStorage.getItem('access_token')).toBe('renewed');
+    const written = writes.mock.calls.map(([c]) => c.split('=')[0]);
+    writes.mockRestore();
+    return written;
+  };
+
+  test('extends the shared sign-in of the same person', async () => {
+    expect(await renew(() => {})).toContain('cloistr_auth_pubkey');
+    expect(getSharedSession()).toEqual(SESSIONS.password);
+  });
+
+  test('also when they have switched to another of their keys', async () => {
+    const session = { method: 'nip46', pubkey: OTHER };
+    expect(await renew(() => { saveSharedSession(session); setActivePubkeyCookie(ME); })).toContain('cloistr_auth_pubkey');
+    expect(getSharedSession()).toEqual(session);
+  });
+
+  test('writes nothing when the shared sign-in has ended', async () => {
+    expect(await renew(clearSharedSession)).toEqual([]);
+    expect(getSharedSession()).toBeNull();
+  });
+
+  test('writes nothing when the shared sign-in is now that of another account', async () => {
+    const theirs = { method: 'nip07', pubkey: OTHER };
+    expect(await renew(() => saveSharedSession(theirs))).toEqual([]);
+    expect(getSharedSession()).toEqual(theirs);
   });
 });
