@@ -276,7 +276,8 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
           ) : (
             <DragDropList
               items={filteredTasks}
-              onReorder={(isFiltering || !canWrite) ? () => {} : reorderTasks}
+              onReorder={reorderTasks}
+              disabled={isFiltering || !canWrite}
               itemKey="id"
               renderItem={(task) => (
                 <TaskItem
