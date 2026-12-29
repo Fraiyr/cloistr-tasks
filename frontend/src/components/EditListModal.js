@@ -20,7 +20,7 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
     listType: 'recurring',
     visibility: 'private',
     resetEnabled: true,
-    resetTime: '06:00',
+    resetTime: '',
     resetDays: 'daily',
     customResetDays: []
   });
@@ -38,7 +38,7 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
         listType: list.list_type || 'recurring',
         visibility: list.visibility || 'private',
         resetEnabled: list.reset_enabled !== false,
-        resetTime: list.reset_time || '06:00',
+        resetTime: list.reset_time || '',
         resetDays: list.reset_days || 'daily',
         customResetDays: list.custom_reset_days || []
       });
@@ -182,12 +182,14 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
               {formData.resetEnabled && (
                 <React.Fragment>
                   <div className="form-group">
-                    <label>Reset time</label>
+                    <label htmlFor="list-reset-time">Reset time (optional)</label>
                     <input
+                      id="list-reset-time"
                       type="time"
                       value={formData.resetTime}
                       onChange={e => setFormData({...formData, resetTime: e.target.value})}
                     />
+                    <small>Leave empty to use the reset time in Settings.</small>
                   </div>
 
                   <div className="form-group">
