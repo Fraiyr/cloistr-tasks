@@ -139,18 +139,21 @@ wires them; the fleet's own board tooling.
 | R54 | WHEN the server cannot be reached THE SYSTEM SHALL say so in plain words with a retry, distinct from empty and from loading. | PARTIAL: FE:boardView.test.js › shows error state on failure (source) | SUSPECTED FAIL: with the server unreachable the page showed Sign In, no error. To be confirmed in a second walk |
 | R55 | Every error a user can see is in plain words: no status codes, stack traces or raw server messages. | PARTIAL: FE:cardLink.test.js, FE:publicBoard.test.js for their pages only | pending |
 | R56 | Every dialog closes with Escape (topmost only) and is usable by keyboard. | FE:escapeKey.test.js | pending |
+| R61 | On a touch screen a swipe scrolls, on the dashboard, in a list and on a board; press and hold, then drag, reorders. | FE:dragDropTouch.test.js (branch fix/touch-scrolls-not-drags) | FAIL: a swipe on a list card or task reorders and saves it, and nothing scrolls (reproduced against the live code, not on the live site) |
+| R62 | A reload by someone signed in shows their lists within 2 seconds, with or without a signing extension. | PARTIAL: FE:signInWithoutWaiting.test.js; INT:read-without-writing.test.js (branch fix/faster-page-load); no test times a whole load | FAIL: 1.9 to 3.4 s with an extension, 3.8 to 6.6 s without. What remains after the fix is the shared sign-in restore in @cloistr/ui |
 
 ### Asked for, not built
 
 These are new behaviour. Each needs its design signed before building.
-R57 and R58: see `design-card-links.md` (draft, waiting for sign-off).
+R57 and R58: see `design-card-links.md` (approved). R59: `design-install.md`
+and R60: `design-group-and-sort.md` (drafts, waiting for approval).
 
 | R | Requirement | Source | Test | Live |
 |---|---|---|---|---|
 | R57 | A card can link to a Space thread and a Pages document, and shows those links; the link survives if the thread or page is renamed. | Operator, Oct 2026: "tasks should work well with threads ... we have to be careful with how tightly we integrate them" | GAP | NOT BUILT |
 | R58 | A Space thread or Pages document can link back to a card, and the card lists what links to it. | Same | GAP | NOT BUILT |
-| R59 | Tasks can be added to the phone's home screen and opens full-screen like an app (installable web app). | go-live tracker and phone roadmap: phone is the operator's primary device | GAP | pending |
-| R60 | A list's tasks can be grouped and sorted (by priority, due date, label). | go-live tracker: Tasks "lacks groups/search/sort" | GAP | pending |
+| R59 | Tasks can be added to the phone's home screen and opens full-screen like an app (installable web app). | go-live tracker and phone roadmap: phone is the operator's primary device | GAP | PARTIAL: the manifest and icons are live; NOT CHECKED on a phone |
+| R60 | A list's tasks can be grouped and sorted (by priority, due date, label). | go-live tracker: Tasks "lacks groups/search/sort" | GAP | NOT BUILT (search and filters exist) |
 
 Not carried as requirements: board-level comments and threaded replies, and
 analytics / reset history, exist only as API routes with no UI and no operator
