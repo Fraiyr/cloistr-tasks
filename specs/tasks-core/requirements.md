@@ -143,6 +143,7 @@ wires them; the fleet's own board tooling.
 ### Asked for, not built
 
 These are new behaviour. Each needs its design signed before building.
+R57 and R58: see `design-card-links.md` (draft, waiting for sign-off).
 
 | R | Requirement | Source | Test | Live |
 |---|---|---|---|---|
