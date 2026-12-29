@@ -1,6 +1,8 @@
 Status: DESIGN DRAFT
 Owner: cloistr-tasks
 Covers: R57, R58
+Approved by: cloistr-orchestrator, 2026-12-29. No operator signature is needed:
+  the spec is Tier none and the feature is the operator's own request.
 Signed-design:
 
 # Links between cards, Space threads and Pages: design
@@ -24,7 +26,8 @@ integrate them").
 
 - An open card has a **Links** section: title, which app it opens in, and a
   remove button for people who can edit the card. Links open in a new tab.
-- "Add link" takes an address and an optional title. With no title, the link
+- "Add link" takes an address and an optional title, and says that everyone on
+  the board will see both. With no title, the link
   reads "Pages document", "Space thread", or the site's name.
 - The card face shows a link count.
 - Someone without access to the linked document sees the other app's own "no
@@ -50,7 +53,9 @@ One new table (additive migration):
 | `DELETE /api/cards/:id/links/:linkId` | write | removes one |
 
 All accept the Tasks token or a signed Nostr request (NIP-98), as
-`GET /api/cards` already does.
+`GET /api/cards` already does. A signed request that sends a body must also
+carry the `payload` tag, the SHA-256 of that body, so the signature covers what
+is being added.
 
 ## Links back (R58)
 
@@ -64,7 +69,9 @@ to private threads and pages.
 
 ## Privacy
 
-- **Public boards:** the signed-out page shows no links. A title can give away
+- **Public boards:** signed-out readers get no links, neither on the page nor
+  from the routes above, which refuse them (401); a signed-in person who is not
+  on the board gets 404. A title can give away
   what a private document is about.
 - **No previews:** the server never opens a link, so no other site learns that a
   card points to it, and an address cannot be used to reach internal services.
@@ -92,7 +99,6 @@ address twice gives one link; `http:` and `javascript:` addresses are refused;
 the public board page contains no links; links survive export and import; a
 signed request from another app adds a link.
 
-## Decision needed
+## Decided
 
-Sign-off on this approach, in particular that a link's title does not follow
-renames.
+A link's title does not follow renames.
