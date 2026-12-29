@@ -29,10 +29,7 @@ function ContributorsPanel({ listId, access, apiCall, user }) {
     }
   };
 
-  const addContributor = async (e) => {
-    e.preventDefault();
-    // This form sits inside EditListModal's form; don't let the submit save and close it too.
-    e.stopPropagation();
+  const addContributor = async () => {
     setError(null);
     const hex = parsePubkeyInput(newPubkey);
     if (!hex) {
@@ -77,7 +74,7 @@ function ContributorsPanel({ listId, access, apiCall, user }) {
   };
 
   const removeContributor = async (pubkey) => {
-    if (!window.confirm('Remove this contributor? They will lose access to the board.')) return;
+    if (!window.confirm('Remove this contributor? They will lose access.')) return;
     try {
       const res = await apiCall('/lists/' + listId + '/shares/' + pubkey, {
         method: 'DELETE',
@@ -132,6 +129,7 @@ function ContributorsPanel({ listId, access, apiCall, user }) {
               )}
               {canAdmin && (
                 <button
+                  type="button"
                   className="btn btn-danger btn-small contributor-remove"
                   onClick={() => removeContributor(share.pubkey)}
                   disabled={share.permission === 'admin' && !isOwner}
@@ -146,12 +144,19 @@ function ContributorsPanel({ listId, access, apiCall, user }) {
       )}
 
       {canAdmin && (
-        <form className="contributor-add-form" onSubmit={addContributor}>
+        // Not a form element: this sits inside the settings form, and a browser
+        // reloads the page when a form nested in another is submitted.
+        <div className="contributor-add-form" role="group" aria-label="Add someone">
           <input
             type="text"
             placeholder="Pubkey (hex or npub1...)"
             value={newPubkey}
             onChange={(e) => { setNewPubkey(e.target.value); setError(null); }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              e.preventDefault(); // Enter would save the settings instead
+              if (!adding && newPubkey.trim()) addContributor();
+            }}
             style={{ flex: 1, fontFamily: 'monospace', fontSize: '0.85rem' }}
           />
           <select
@@ -164,13 +169,14 @@ function ContributorsPanel({ listId, access, apiCall, user }) {
             {isOwner && <option value="admin">Admin</option>}
           </select>
           <button
-            type="submit"
+            type="button"
+            onClick={addContributor}
             className="btn btn-primary btn-small"
             disabled={adding || !newPubkey.trim()}
           >
             {adding ? '...' : 'Add'}
           </button>
-        </form>
+        </div>
       )}
 
       {error && (
