@@ -87,8 +87,7 @@ export const AuthProvider = ({ children }) => {
   const mineRef = useRef(null);
   mineRef.current = user && token ? { pubkey: user.pubkey, token } : null;
   const savedIsMine = () => {
-    const saved = localStorage.getItem('user_pubkey');
-    return !mineRef.current || !saved || saved === mineRef.current.pubkey;
+    return !mineRef.current || localStorage.getItem('user_pubkey') === mineRef.current.pubkey;
   };
 
   // When this tab's person signed in. Someone who signed out of Cloistr in this
