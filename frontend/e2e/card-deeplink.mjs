@@ -84,7 +84,7 @@ async function ctx() {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'a1-signed-out.png') });
   check(page.url() === ORIGIN + '/card/231', 'signed out: URL is still /card/231 at the sign-in screen (' + page.url() + ')');
   await page.locator('.main-content').getByRole('button', { name: 'Sign In' }).click();
-  await page.getByText('Other login methods').click();
+  await page.getByText(/Other (login methods|ways to sign in)/).click();
   await page.waitForTimeout(400);
   const btn = page.getByRole('button', { name: /extension|nip-07|browser/i }).first();
   await btn.click({ timeout: 5000 });

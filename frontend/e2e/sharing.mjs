@@ -82,7 +82,7 @@ async function person(browser, name) {
   page.on('dialog', d => d.accept());
   await page.goto(ORIGIN);
   await page.locator('.main-content').getByRole('button', { name: 'Sign In' }).click();
-  await page.getByText('Other login methods').click();
+  await page.getByText(/Other (login methods|ways to sign in)/).click();
   await page.getByRole('button', { name: /extension|nip-07|browser/i }).first().click();
   await page.getByRole('button', { name: '+ Add List' }).waitFor();
   const token = await page.evaluate(() => localStorage.getItem('access_token'));
