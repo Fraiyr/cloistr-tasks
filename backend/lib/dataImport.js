@@ -12,6 +12,41 @@ import { isDoneColumnName } from '../utils.js';
 
 const BATCH = 1000;
 
+// A small file can still take a lot of memory once it is unpacked: 25 MB of "{}"
+// is eight million objects, and every field name that has not been seen before
+// costs far more than its text. An export has a few dozen names. Measured on the
+// largest files these allow, the server stays inside its 512 MB.
+const MAX_ENTRIES = 100_000;
+const MAX_VALUES = 1_500_000;
+const MAX_FIELD_NAMES = 300;
+
+/**
+ * Count what is in the raw text before it is unpacked (express.json's `verify`).
+ * Entries are lists, tasks, cards and so on; values are the fields inside them.
+ */
+export function refuseTooManyEntries(_req, _res, text) {
+  const names = new Set();
+  let entries = 0, values = 0, start = -1, last = [0, 0];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (start >= 0) {
+      if (c === 0x5c) i++; // a backslash hides the next character
+      else if (c === 0x22) {
+        last = [start, i];
+        start = -1;
+      }
+    } else if (c === 0x22) start = i + 1;
+    else if (c === 0x3a) { // : so the text before it was a field name
+      names.add(text.latin1Slice(last[0], Math.min(last[1], last[0] + 100)));
+      if (names.size > MAX_FIELD_NAMES) break;
+    } else if (c === 0x7b || c === 0x5b) entries++; // { [
+    else if (c === 0x2c) values++; // ,
+  }
+  if (entries > MAX_ENTRIES || values > MAX_VALUES || names.size > MAX_FIELD_NAMES) {
+    throw Object.assign(new Error('too many entries'), { type: 'import.too.many' });
+  }
+}
+
 const importedDate = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : null);
 const importedPubkey = (v) => (/^[0-9a-f]{64}$/.test(v) ? v : null);
 // The columns hold local time without a zone, which is how pg writes a Date.

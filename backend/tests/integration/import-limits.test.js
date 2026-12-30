@@ -2,8 +2,9 @@
  * What an import may claim, and how many run at once (audit of MR 144).
  *
  * A file can hand someone a board with words under their own name, so everything
- * imported is marked. And each import holds up to 25 MB in memory, so a handful
- * at once could stop Tasks for everybody.
+ * imported is marked. And each import holds up to 25 MB in memory, more once it
+ * is unpacked, so a few at once, or one with millions of tiny rows, could stop
+ * Tasks for everybody.
  */
 
 import http from 'http';
@@ -62,21 +63,40 @@ const run = (who, body = file()) => begin(who, body).finish();
 const settle = () => new Promise(r => setTimeout(r, 150));
 const get = async (who, path) => (await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, { headers: { Authorization: auth(who) } })).json();
 
-test('one per person and two in all; the rest are told to try again', async () => {
+test('one import at a time; the rest are told to try again', async () => {
   const a = begin(A, file());
   await settle();
   const again = await run(A);
   expect(again.status).toBe(429);
   expect(again.body.error).toMatch(/last import is still running/);
-  const b = begin(B, file());
-  await settle();
-  const third = await run(C);
-  expect(third.status).toBe(429);
-  expect(third.body.error).toMatch(/busy.*Try again/);
+  const other = await run(B);
+  expect(other.status).toBe(429);
+  expect(other.body.error).toMatch(/busy with another import.*Try again/);
   expect((await a.finish()).status).toBe(200);
-  expect((await run(C)).status).toBe(200);
-  expect((await b.finish()).status).toBe(200);
+  expect((await run(B)).status).toBe(200);
   expect((await run(A)).status).toBe(200);
+});
+
+describe('a file with too many entries', () => {
+  const tasks = (n) => file({ templates: Array.from({ length: n }, (_, i) => ({ id: i, list_id: 1, name: 'a' })) });
+  test.each([
+    ['100,001 tasks', () => tasks(100_001)],
+    ['empty objects', () => file({ x: Array(100_001).fill({}) })],
+    ['one endless array', () => file({ x: Array(1_500_100).fill(0) })],
+    ['field names that never repeat', () => file({ x: Array.from({ length: 301 }, (_, i) => ({ ['k' + i]: 1 })) })],
+  ])('%s: refused in plain words, nothing added, and the slot comes back', async (_name, make) => {
+    const before = (await get(A, '/lists')).length;
+    const res = await run(A, make());
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/too many entries.*100,000.*Nothing was added/);
+    expect((await get(A, '/lists')).length).toBe(before);
+    expect((await run(A)).status).toBe(200);
+  });
+
+  test('brackets, commas and quotes inside text are not entries', async () => {
+    const text = '{[,"\\'.repeat(15_000); // each repeat would count, 45,000 in all, times three
+    expect((await run(A, file({ templates: [1, 2, 3].map(id => ({ id, list_id: 1, name: 'n', description: text })) }))).status).toBe(200);
+  });
 });
 
 test('a slot comes back after hanging up, a refused file and unreadable JSON', async () => {

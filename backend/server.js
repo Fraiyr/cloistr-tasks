@@ -10,7 +10,7 @@ import webpush from 'web-push';
 
 import { initializeDatabase, createPool, createAppPool } from './database/init.js';
 import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
-import { importData, earlierImport, fileHash } from './lib/dataImport.js';
+import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
 import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js';
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
@@ -158,28 +158,26 @@ app.use(cors());
 app.use(morgan('combined'));
 // A backup can be far bigger than any other request. Only a signed-in person
 // gets the larger limit; the general parser below then skips the parsed body.
-// An import can be 25 MB and holds it all in memory, so few run at once: one per
-// person, two in all. The slot is taken before the body is read. It is given
-// back when the import itself ends, not when the page goes away: closing the tab
-// does not stop the work.
-const MAX_IMPORTS = 2;
-const importing = new Set();
+// An import holds the whole file in memory, up to 25 MB, so only one runs at a
+// time. The slot is taken before the body is read. It is given back when the
+// import itself ends, not when the page goes away: closing the tab does not stop
+// the work.
+let importingFor = null;
 function takeImportSlot(req, res, next) {
-  const who = req.user.id;
-  if (importing.has(who)) {
-    return res.status(429).json({ error: 'Your last import is still running. Try again in a minute.' });
+  if (importingFor) {
+    return res.status(429).json({ error: importingFor === req.user.id
+      ? 'Your last import is still running. Try again in a minute.'
+      : 'Tasks is busy with another import. Try again in a minute.' });
   }
-  if (importing.size >= MAX_IMPORTS) {
-    return res.status(429).json({ error: 'Tasks is busy with other imports. Try again in a minute.' });
-  }
-  importing.add(who);
+  importingFor = req.user.id;
+  let held = true;
   req.importStarted = false;
-  req.freeImportSlot = () => importing.delete(who);
+  req.freeImportSlot = () => { if (held) importingFor = null; held = false; };
   // Refused, cut off or unreadable before the import began.
   res.on('close', () => { if (!req.importStarted) req.freeImportSlot(); });
   next();
 }
-app.post('/api/user/import', authenticateToken, takeImportSlot, express.json({ limit: '25mb' }));
+app.post('/api/user/import', authenticateToken, takeImportSlot, express.json({ limit: '25mb', verify: refuseTooManyEntries }));
 app.use(express.json());
 app.use(metricsMiddleware);
 
@@ -3065,6 +3063,9 @@ app.use((error, req, res, next) => {
   // the per-field checks for any bounded column the migration did not widen.
   if (error.code === '22001') {
     return res.status(400).json({ error: 'A value was too long for its column' });
+  }
+  if (error.type === 'import.too.many') {
+    return res.status(400).json({ error: 'That file has too many entries to import at once. The limit is 100,000 tasks, cards, comments and other rows together. Nothing was added.' });
   }
   if (error.type === 'entity.too.large') {
     return res.status(413).json({ error: 'That is too large to send' });
