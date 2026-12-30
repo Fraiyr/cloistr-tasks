@@ -8,7 +8,7 @@
 
 CREATE TABLE IF NOT EXISTS data_imports (
     id         SERIAL PRIMARY KEY,
-    user_id    VARCHAR(255) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id    VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     file_hash  CHAR(64) NOT NULL,
     list_ids   INTEGER[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMP DEFAULT NOW()
