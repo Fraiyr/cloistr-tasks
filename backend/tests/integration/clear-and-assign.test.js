@@ -76,6 +76,14 @@ describe('who can save a board\'s settings', () => {
   });
 });
 
+test.each([[''], ['   '], [null]])('a card title of %j is refused and changes nothing', async (title) => {
+  const card = await add({});
+  const res = await save(card, { title, description: 'new' });
+  expect(res.status).toBe(400);
+  expect(res.body.error).toBe('Card title is required');
+  expect((await save(card, {})).body).toMatchObject({ title: 'Launch', description: null });
+});
+
 test('an npub is stored as the person\'s key, and the card is among theirs', async () => {
   await call('post', `/lists/${board}/shares`, { pubkey: MEMBER, permission: 'read' });
   const npub = nip19.npubEncode(MEMBER);

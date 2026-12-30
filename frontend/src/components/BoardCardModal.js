@@ -91,6 +91,10 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
   const handleSave = async () => {
     if (!dirty) return;
     setSaveError(null);
+    if (!title.trim()) {
+      setSaveError('A card needs a title.');
+      return;
+    }
     const typed = assigneePubkey.trim();
     const assignee = parsePubkeyInput(typed) || (typed === card.assignee_pubkey ? typed : null);
     if (typed && !assignee) {

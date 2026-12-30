@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import IconPicker from './IconPicker';
 import ContributorsPanel from './ContributorsPanel';
 import { publicBoardUrl } from '../lib/publicBoard';
@@ -12,37 +12,22 @@ const getDefaultColor = () => {
 };
 
 function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    icon: '',
-    color: getDefaultColor(),
-    listType: 'recurring',
-    visibility: 'private',
-    resetEnabled: true,
-    resetTime: '',
-    resetDays: 'daily',
-    customResetDays: []
-  });
+  // The list as it was when this window opened, to tell what has been changed.
+  const [opened] = useState(() => ({
+    name: list.name || '',
+    description: list.description || '',
+    icon: list.icon || '',
+    color: list.color || getDefaultColor(),
+    listType: list.list_type || 'recurring',
+    visibility: list.visibility || 'private',
+    resetEnabled: list.reset_enabled !== false,
+    resetTime: list.reset_time || '',
+    resetDays: list.reset_days || 'daily',
+    customResetDays: list.custom_reset_days || []
+  }));
+  const [formData, setFormData] = useState(opened);
   const [loading, setLoading] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
-
-  useEffect(() => {
-    if (list) {
-      setFormData({
-        name: list.name || '',
-        description: list.description || '',
-        icon: list.icon || '',
-        color: list.color || getDefaultColor(),
-        listType: list.list_type || 'recurring',
-        visibility: list.visibility || 'private',
-        resetEnabled: list.reset_enabled !== false,
-        resetTime: list.reset_time || '',
-        resetDays: list.reset_days || 'daily',
-        customResetDays: list.custom_reset_days || []
-      });
-    }
-  }, [list]);
 
   useEscapeKey(onClose);
 
@@ -54,21 +39,25 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
     setLoading(true);
     
     try {
+      // Only what was changed here, so two people editing one list do not undo
+      // each other. That also keeps an admin from sending the visibility, which
+      // only the owner may change.
+      const changed = (field) => JSON.stringify(formData[field]) !== JSON.stringify(opened[field]);
+      const send = (field, value = formData[field]) => (changed(field) ? value : undefined);
       const response = await apiCall('/lists/' + list.id, {
         method: 'PUT',
         body: JSON.stringify({
-          name: formData.name,
-          description: formData.description,
-          clear: list.description && !formData.description.trim() ? ['description'] : [],
-          icon: formData.icon || formData.name.charAt(0).toUpperCase(),
-          color: formData.color,
-          list_type: formData.listType,
-          // Only the owner may send this, so an admin's save must leave it out.
-          visibility: isBoard && isListOwner(list) ? formData.visibility : undefined,
-          reset_enabled: formData.resetEnabled,
-          reset_time: formData.resetTime,
-          reset_days: formData.resetDays,
-          custom_reset_days: formData.customResetDays
+          name: send('name'),
+          description: send('description'),
+          clear: changed('description') && !formData.description.trim() ? ['description'] : [],
+          icon: send('icon', formData.icon || formData.name.charAt(0).toUpperCase()),
+          color: send('color'),
+          list_type: send('listType'),
+          visibility: send('visibility'),
+          reset_enabled: send('resetEnabled'),
+          reset_time: send('resetTime'),
+          reset_days: send('resetDays'),
+          custom_reset_days: send('customResetDays')
         })
       });
       

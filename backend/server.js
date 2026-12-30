@@ -2500,6 +2500,7 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     if (assignee.error) return res.status(400).json({ error: assignee.error });
 
     if (title !== undefined) {
+      if (!String(title ?? '').trim()) return res.status(400).json({ error: 'Card title is required' });
       const titleErr = fieldTooLong(title, 'title', FIELD_LIMITS.title);
       if (titleErr) return res.status(400).json(titleErr);
     }

@@ -115,8 +115,10 @@ describe('dashboard follows changes made in board settings', () => {
 
     fireEvent.click(screen.getByTitle('Board settings'));
     form = (await screen.findByRole('button', { name: 'Delete List' })).closest('form');
+    // Reopened on the saved value, and a second save has nothing to change back.
+    expect(within(form).getByDisplayValue(/^Public/)).toBeTruthy();
     fireEvent.click(within(form).getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(server.puts).toHaveLength(2));
-    expect(server.puts.map(p => p.visibility)).toEqual(['public', 'public']);
+    expect(server.puts.map(p => p.visibility)).toEqual(['public', undefined]);
   });
 });

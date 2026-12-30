@@ -38,6 +38,14 @@ test('a card saved earlier with an npub is corrected on its next save', async ()
   expect(saved[0]).toEqual({ title: 'Launch day', assigneePubkey: THEM, clear: [] });
 });
 
+test('a blank title is refused with a reason', async () => {
+  open();
+  fireEvent.change(screen.getByPlaceholderText('Card title'), { target: { value: ' ' } });
+  save();
+  expect((await screen.findByRole('alert')).textContent).toBe('A card needs a title.');
+  expect(saved).toEqual([]);
+});
+
 test('something that is not a key is refused with a reason', async () => {
   open();
   fireEvent.change(assignee(), { target: { value: 'npub1tooshort' } });
