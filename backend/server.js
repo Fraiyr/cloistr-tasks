@@ -14,6 +14,7 @@ import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js'
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
+import { buildExport } from './lib/dataExport.js';
 import { startToday, startTodayQuietly, listDay } from './lib/dailyTasks.js';
 
 // Import nostr-tools for signature verification
@@ -152,6 +153,9 @@ const metricsMiddleware = (req, res, next) => {
 app.use(helmet());
 app.use(cors());
 app.use(morgan('combined'));
+// A backup can be far bigger than any other request. Only a signed-in person
+// gets the larger limit; the general parser below then skips the parsed body.
+app.use('/api/user/import', authenticateToken, express.json({ limit: '25mb' }));
 app.use(express.json());
 app.use(metricsMiddleware);
 
@@ -1615,112 +1619,20 @@ app.post('/api/lists/:listId/transfer', authenticateToken, async (req, res) => {
 // Export all user data as JSON.
 app.get('/api/user/export', authenticateToken, async (req, res) => {
   try {
-    const userId = req.user.id;
-
-    const [lists, templates, labels, templateLabels, tasks, boards] = await Promise.all([
-      pool.query(`
-        SELECT id, name, description, icon, color, sort_order, list_type,
-               reset_enabled, reset_time, reset_days, custom_reset_days, visibility,
-               created_at
-        FROM task_lists
-        WHERE user_id = $1 AND active = true
-        ORDER BY sort_order
-      `, [userId]),
-      pool.query(`
-        SELECT tt.id, tt.list_id, tt.name, tt.description, tt.time_slot,
-               tt.estimated_minutes, tt.sort_order, tt.priority, tt.due_date,
-               tt.recurring_deadline, tt.parent_template_id, tt.reminder_offset_minutes,
-               tt.created_at
-        FROM task_templates tt
-        JOIN task_lists tl ON tl.id = tt.list_id
-        WHERE tl.user_id = $1 AND tt.active = true
-        ORDER BY tt.list_id, tt.sort_order
-      `, [userId]),
-      pool.query(
-        'SELECT id, name, color FROM labels WHERE user_id = $1 ORDER BY name',
-        [userId],
-      ),
-      pool.query(`
-        SELECT ttl.template_id, ttl.label_id
-        FROM task_template_labels ttl
-        JOIN task_templates tt ON tt.id = ttl.template_id
-        JOIN task_lists tl ON tl.id = tt.list_id
-        WHERE tl.user_id = $1
-      `, [userId]),
-      pool.query(`
-        SELECT t.template_id, t.reset_date, t.completed_at
-        FROM tasks t
-        JOIN task_lists tl ON tl.id = t.list_id
-        WHERE tl.user_id = $1
-        ORDER BY t.reset_date DESC
-        LIMIT 10000
-      `, [userId]),
-      // Board data: columns, cards, tags
-      pool.query(`
-        SELECT bc.id, bc.list_id, bc.name, bc.color, bc.sort_order, bc.collapsed, bc.is_done
-        FROM board_columns bc
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-        ORDER BY bc.list_id, bc.sort_order
-      `, [userId]),
-    ]);
-
-    const [cards, boardTags, cardTags, checklists] = await Promise.all([
-      pool.query(`
-        SELECT bc.id, bc.column_id, bc.list_id, bc.title, bc.description,
-               bc.priority, bc.due_date, bc.assignee_pubkey, bc.sort_order,
-               bc.created_at
-        FROM board_cards bc
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-        ORDER BY bc.list_id, bc.sort_order
-      `, [userId]),
-      pool.query(`
-        SELECT bt.id, bt.list_id, bt.name, bt.color
-        FROM board_tags bt
-        JOIN task_lists tl ON tl.id = bt.list_id
-        WHERE tl.user_id = $1
-      `, [userId]),
-      pool.query(`
-        SELECT bct.card_id, bct.tag_id
-        FROM board_card_tags bct
-        JOIN board_cards bc ON bc.id = bct.card_id
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-      `, [userId]),
-      pool.query(`
-        SELECT ci.card_id, ci.text, ci.done, ci.sort_order
-        FROM card_checklist_items ci
-        JOIN board_cards bc ON bc.id = ci.card_id
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-        ORDER BY ci.card_id, ci.sort_order
-      `, [userId]),
-    ]);
-
-    const exportData = {
-      version: 1,
-      exported_at: new Date().toISOString(),
-      lists: lists.rows,
-      templates: templates.rows,
-      labels: labels.rows,
-      template_labels: templateLabels.rows,
-      task_history: tasks.rows,
-      board_columns: boards.rows,
-      board_cards: cards.rows,
-      board_tags: boardTags.rows,
-      board_card_tags: cardTags.rows,
-      board_checklists: checklists.rows,
-    };
+    const exportData = await buildExport(pool, req.user.id);
 
     res.set('Content-Type', 'application/json');
-    res.set('Content-Disposition', `attachment; filename="ritual-forge-export-${new Date().toISOString().split('T')[0]}.json"`);
+    res.set('Content-Disposition', `attachment; filename="cloistr-tasks-export-${new Date().toISOString().split('T')[0]}.json"`);
     res.json(exportData);
   } catch (error) {
     console.error('Error exporting data:', error);
     res.status(500).json({ error: 'Failed to export data' });
   }
 });
+
+// Values from an import file: a bad date or key is dropped, not an error.
+const importedDate = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : null);
+const importedPubkey = (v) => (/^[0-9a-f]{64}$/.test(v) ? v : null);
 
 // Import user data from a JSON export.
 // Additive: creates new lists/templates alongside existing ones.
@@ -1734,7 +1646,11 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
     }
 
     const client = await pool.connect();
-    const stats = { lists: 0, templates: 0, labels: 0, board_columns: 0, board_cards: 0 };
+    const stats = {
+      lists: 0, templates: 0, labels: 0, board_columns: 0, board_cards: 0, comments: 0,
+      // Importing never invites anyone: the person shares again if they want to.
+      shares_not_restored: (data.shares || []).length,
+    };
 
     try {
       await client.query('BEGIN');
@@ -1884,6 +1800,22 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
         );
       }
 
+      // Task history. Without it, finished tasks in a completion list come back.
+      // Dates after today are skipped: they would hold the list on a future day.
+      const history = (data.task_history || []).filter(h => templateIdMap[h.template_id]
+        && importedDate(h.reset_date) && String(h.reset_date).slice(0, 10) <= new Date().toISOString().slice(0, 10));
+      await client.query(`
+        INSERT INTO tasks (template_id, list_id, reset_date, completed_at)
+        SELECT h.template_id, tt.list_id, h.day, h.done
+        FROM unnest($1::int[], $2::date[], $3::timestamp[]) AS h(template_id, day, done)
+        JOIN task_templates tt ON tt.id = h.template_id
+        ON CONFLICT (template_id, reset_date) DO NOTHING
+      `, [
+        history.map(h => templateIdMap[h.template_id]),
+        history.map(h => String(h.reset_date).slice(0, 10)),
+        history.map(h => importedDate(h.completed_at)),
+      ]);
+
       // Import board cards.
       for (const card of (data.board_cards || [])) {
         const newListId = listIdMap[card.list_id];
@@ -1892,14 +1824,15 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
         const result = await client.query(`
           INSERT INTO board_cards (
             column_id, list_id, title, description, priority, due_date,
-            author_pubkey, assignee_pubkey, sort_order
+            author_pubkey, assignee_pubkey, sort_order, imported_author_pubkey, created_at
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamp, NOW()))
           RETURNING id
         `, [
           newColumnId, newListId, card.title, card.description,
           card.priority || 3, card.due_date,
           userId, card.assignee_pubkey, card.sort_order,
+          importedPubkey(card.author_pubkey), importedDate(card.created_at),
         ]);
         cardIdMap[card.id] = result.rows[0].id;
         stats.board_cards++;
@@ -1924,6 +1857,32 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
           'INSERT INTO card_checklist_items (card_id, text, done, sort_order) VALUES ($1, $2, $3, $4)',
           [newCardId, item.text, item.done || false, item.sort_order],
         );
+      }
+
+      // Import comments, oldest first so a reply finds its parent. A file can
+      // claim anything, so the importer is the author and the original writer
+      // is kept as the unverified label shown beside it.
+      const commentIdMap = {};
+      for (const c of (data.board_comments || [])) {
+        const newListId = listIdMap[c.list_id];
+        const newCardId = c.card_id == null ? null : cardIdMap[c.card_id];
+        if (!newListId || newCardId === undefined || !c.body) continue;
+        const writer = importedPubkey(c.author_pubkey);
+        const label = writer && writer !== userId
+          ? `imported, by ${nip19.npubEncode(writer)}${c.author_label ? ` (${c.author_label})` : ''}`
+          : c.author_label;
+        const result = await client.query(`
+          INSERT INTO card_comments (
+            list_id, card_id, parent_comment_id, author_pubkey, author_label, body, created_at
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::timestamp, NOW()))
+          RETURNING id
+        `, [
+          newListId, newCardId, commentIdMap[c.parent_comment_id] || null, userId,
+          label ? String(label).slice(0, 100) : null, c.body, importedDate(c.created_at),
+        ]);
+        commentIdMap[c.id] = result.rows[0].id;
+        stats.comments++;
       }
 
       await client.query('COMMIT');

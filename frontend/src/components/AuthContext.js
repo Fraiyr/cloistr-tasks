@@ -22,6 +22,11 @@ import {
 
 const AuthContext = createContext(null);
 
+// Only these mean the sign-in itself was refused. Anything else (a 502 during a
+// deploy, no network) says nothing about it, so the sign-in must be kept:
+// clearAuth() also ends the session shared with every other Cloistr app.
+const signInRefused = (response) => response.status === 401 || response.status === 403;
+
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
@@ -67,6 +72,9 @@ export const AuthProvider = ({ children }) => {
   // on every auth state change.
   const activeSignerRef = useRef(activeSigner);
 
+  // The server did not answer the check of a saved sign-in.
+  const [serverUnreachable, setServerUnreachable] = useState(false);
+
   const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
   // Forget Tasks' own sign-in. The session shared with every other Cloistr app
@@ -109,6 +117,10 @@ export const AuthProvider = ({ children }) => {
 
   // Refresh token
   const refreshToken = useCallback(async () => {
+    const tryAgainSoon = () => {
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => refreshToken(), 60 * 1000);
+    };
     try {
       const currentToken = localStorage.getItem('access_token');
       if (!currentToken) {
@@ -125,8 +137,9 @@ export const AuthProvider = ({ children }) => {
       });
 
       if (!response.ok) {
-        console.error('Token refresh failed');
-        clearAuth();
+        console.error('Token refresh failed:', response.status);
+        if (signInRefused(response)) clearAuth();
+        else tryAgainSoon();
         return;
       }
 
@@ -151,12 +164,13 @@ export const AuthProvider = ({ children }) => {
       console.log('Token refreshed successfully');
     } catch (error) {
       console.error('Token refresh error:', error);
-      clearAuth();
+      tryAgainSoon();
     }
   }, [API_BASE, clearAuth, scheduleTokenRefresh]);
 
   // Validate existing token on load
   const validateToken = useCallback(async () => {
+    setServerUnreachable(false);
     const storedToken = localStorage.getItem('access_token');
     const storedExpiry = localStorage.getItem('token_expiry');
 
@@ -182,6 +196,10 @@ export const AuthProvider = ({ children }) => {
         }
       });
 
+      if (!response.ok && !signInRefused(response)) {
+        setServerUnreachable(true);
+        return false;
+      }
       if (!response.ok) {
         clearAuth();
         return false;
@@ -197,7 +215,7 @@ export const AuthProvider = ({ children }) => {
       return true;
     } catch (error) {
       console.error('Token validation error:', error);
-      clearAuth();
+      setServerUnreachable(true);
       return false;
     }
   }, [API_BASE, clearAuth, scheduleTokenRefresh]);
@@ -616,10 +634,18 @@ export const AuthProvider = ({ children }) => {
     });
   }, [authState.activePubkey, activeSigner, loginWithSigner]);
 
+  const retryConnection = useCallback(async () => {
+    setLoading(true);
+    await validateToken();
+    setLoading(false);
+  }, [validateToken]);
+
   const value = {
     user,
     token,
     loading,
+    serverUnreachable,
+    retryConnection,
     extensionAvailable,
     authError,
     // Signer-resilience state (Parts 1-4)
