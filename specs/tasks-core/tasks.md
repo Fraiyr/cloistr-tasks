@@ -22,7 +22,7 @@ State on 2026-12-30. An item is ticked when it is on master.
 
 ## Done
 
-- [x] Settings, start of day, lists that reset by themselves (R15, R46). (merge !129 4739d36d, !130 7f2de47d, !131 61fe2b62; tests daily-reset, day-start, user-settings)
+- [x] Settings, start of day, lists that reset by themselves (R15, R46). (merge 4739d36d, !129, and 61fe2b62, !131, which includes the closed !130; tests daily-reset, day-start, user-settings)
 - [x] Sharing and new card tags work again (R32, R42, R44). (merge 28fa5347, !138; tests contributorAddNested, sharingAndTags)
 - [x] Swiping on a phone scrolls (R61). (merge 85398144, !139; tests dragDropTouch)
 - [x] Opening Tasks leaves the shared sign-in alone (R3). (merge e86f1fe0, !140; tests sharedSession)
