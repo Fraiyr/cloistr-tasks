@@ -10,12 +10,10 @@ import {
   getSharedSession,
   getActivePubkeyCookie,
   renewSession,
+  signedOutAt,
 } from '@cloistr/ui';
 import {
-  hasNostrExtension,
   waitForNostrExtension,
-  authenticateWithExtension,
-  authenticateWithBunker,
   createAuthEvent,
   formatPubkey
 } from '../lib/nostr';
@@ -30,6 +28,12 @@ const signInRefused = (response) => [400, 401, 403].includes(response.status);
 // Background renewals: one a minute while the server is down, then stop. The
 // next request or page load checks the sign-in again.
 const MAX_RENEWAL_RETRIES = 5;
+
+// Someone signed out of Cloistr in this browser after the saved sign-in was made,
+// in this app or another, so it no longer counts. token_saved_at is the time of
+// the sign-in; renewing the token does not move it, or an open tab would carry a
+// sign-in past a sign-out made elsewhere.
+const signedOutSince = () => signedOutAt() > (Number(localStorage.getItem('token_saved_at')) || 0);
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
@@ -93,6 +97,7 @@ export const AuthProvider = ({ children }) => {
     localStorage.removeItem('access_token');
     localStorage.removeItem('token_expiry');
     localStorage.removeItem('user_pubkey');
+    localStorage.removeItem('token_saved_at');
     setUser(null);
     setToken(null);
     setTokenExpiry(null);
@@ -130,7 +135,7 @@ export const AuthProvider = ({ children }) => {
     };
     try {
       const currentToken = localStorage.getItem('access_token');
-      if (!currentToken) {
+      if (!currentToken || signedOutSince()) {
         clearAuth();
         return;
       }
@@ -182,7 +187,7 @@ export const AuthProvider = ({ children }) => {
     const storedToken = localStorage.getItem('access_token');
     const storedExpiry = localStorage.getItem('token_expiry');
 
-    if (!storedToken || !storedExpiry) {
+    if (!storedToken || !storedExpiry || signedOutSince()) {
       clearAuth();
       return false;
     }
@@ -246,83 +251,6 @@ export const AuthProvider = ({ children }) => {
     initAuth();
   }, [validateToken]);
 
-  // Login with NIP-07 extension
-  const loginWithExtension = useCallback(async () => {
-    setLoading(true);
-    setAuthError(null);
-
-    try {
-      if (!hasNostrExtension()) {
-        throw new Error('No Nostr extension found. Please install nos2x, Alby, or another NIP-07 compatible extension.');
-      }
-
-      const authResult = await authenticateWithExtension(API_BASE);
-
-      // Store auth data
-      localStorage.setItem('access_token', authResult.access_token);
-      localStorage.setItem('token_expiry', authResult.expires_at);
-      localStorage.setItem('user_pubkey', authResult.user.pubkey);
-
-      setUser(authResult.user);
-      setToken(authResult.access_token);
-      setTokenExpiry(authResult.expires_at);
-
-      scheduleTokenRefresh(authResult.expires_at);
-
-      // Save to shared session for cross-subdomain SSO
-      saveSharedSession({
-        method: 'nip07',
-        pubkey: authResult.user.pubkey,
-      });
-
-      console.log('Login successful for:', formatPubkey(authResult.user.pubkey));
-      return authResult;
-    } catch (error) {
-      console.error('Login error:', error);
-      setAuthError(error.message);
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  }, [API_BASE, scheduleTokenRefresh]);
-
-  // Login with NIP-46 bunker
-  const loginWithBunker = useCallback(async (bunkerUrl) => {
-    setLoading(true);
-    setAuthError(null);
-
-    try {
-      const authResult = await authenticateWithBunker(API_BASE, bunkerUrl);
-
-      // Store auth data
-      localStorage.setItem('access_token', authResult.access_token);
-      localStorage.setItem('token_expiry', authResult.expires_at);
-      localStorage.setItem('user_pubkey', authResult.user.pubkey);
-
-      setUser(authResult.user);
-      setToken(authResult.access_token);
-      setTokenExpiry(authResult.expires_at);
-
-      scheduleTokenRefresh(authResult.expires_at);
-
-      // Save to shared session for cross-subdomain SSO
-      saveSharedSession({
-        method: 'nip46',
-        pubkey: authResult.user.pubkey,
-        bunkerUrl,
-      });
-
-      console.log('Bunker login successful for:', formatPubkey(authResult.user.pubkey));
-      return authResult;
-    } catch (error) {
-      console.error('Bunker login error:', error);
-      setAuthError(error.message);
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  }, [API_BASE, scheduleTokenRefresh]);
-
   // Login with an already-connected @cloistr/auth SignerInterface.
   // Used by LoginScreen after LoginModal completes (NIP-07, NIP-46, or
   // password+nostrconnect) so we never call connectNip07/connectNip46 twice.
@@ -379,6 +307,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem('access_token', authResult.access_token);
       localStorage.setItem('token_expiry', authResult.expires_at);
       localStorage.setItem('user_pubkey', authResult.user.pubkey);
+      localStorage.setItem('token_saved_at', String(Date.now()));
 
       setUser(authResult.user);
       setToken(authResult.access_token);
@@ -600,6 +529,7 @@ export const AuthProvider = ({ children }) => {
       const storedExpiry = localStorage.getItem('token_expiry');
       const jwtIsUsable =
         !!storedToken &&
+        !signedOutSince() &&
         storedPubkey === newPubkey &&
         !!storedExpiry &&
         new Date(storedExpiry) > new Date();
@@ -662,8 +592,6 @@ export const AuthProvider = ({ children }) => {
     signerAuthPending,
     clearSignerError,
     retrySignerAuth: attemptSignerAuth,
-    loginWithExtension,
-    loginWithBunker,
     loginWithSigner,
     logout,
     isAuthenticated,
