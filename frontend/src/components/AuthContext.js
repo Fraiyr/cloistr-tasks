@@ -22,10 +22,13 @@ import {
 
 const AuthContext = createContext(null);
 
-// Only these mean the sign-in itself was refused. Anything else (a 502 during a
-// deploy, no network) says nothing about it, so the sign-in must be kept:
-// clearAuth() also ends the session shared with every other Cloistr app.
-const signInRefused = (response) => response.status === 401 || response.status === 403;
+// The server answered and refused the sign-in. Anything else (a 502 during a
+// deploy, no network) says nothing about it, so the sign-in must be kept.
+const signInRefused = (response) => [400, 401, 403].includes(response.status);
+
+// Background renewals: one a minute while the server is down, then stop. The
+// next request or page load checks the sign-in again.
+const MAX_RENEWAL_RETRIES = 5;
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
@@ -67,6 +70,7 @@ export const AuthProvider = ({ children }) => {
   const [signerAuthPending, setSignerAuthPending] = useState(false);
 
   const refreshTimerRef = useRef(null);
+  const renewalRetriesRef = useRef(0);
   // Stable ref to the current signer so retrySignerAuth (exposed on context)
   // can read it without requiring a dependency that would re-create the callback
   // on every auth state change.
@@ -119,6 +123,8 @@ export const AuthProvider = ({ children }) => {
   const refreshToken = useCallback(async () => {
     const tryAgainSoon = () => {
       clearTimeout(refreshTimerRef.current);
+      if (renewalRetriesRef.current >= MAX_RENEWAL_RETRIES) return;
+      renewalRetriesRef.current++;
       refreshTimerRef.current = setTimeout(() => refreshToken(), 60 * 1000);
     };
     try {
@@ -145,6 +151,7 @@ export const AuthProvider = ({ children }) => {
 
       const data = await response.json();
 
+      renewalRetriesRef.current = 0;
       localStorage.setItem('access_token', data.access_token);
       localStorage.setItem('token_expiry', data.expires_at);
 

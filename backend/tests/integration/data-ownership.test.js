@@ -116,4 +116,62 @@ describe('importing it back', () => {
     expect(res.status).toBe(200);
     expect(res.body.stats.templates).toBe(300);
   });
+
+  test('a label the person already has keeps its colour and is counted as skipped', async () => {
+    const name = 'Errands';
+    await pool.query('DELETE FROM labels WHERE user_id = $1', [FRESH]);
+    await post(FRESH, '/api/labels', { name, color: '#111111' });
+    const res = await importFor(FRESH, { version: 1,
+      labels: [{ id: 1, name, color: '#ff0000' }, { id: 2, name: 'New one', color: '#00ff00' }],
+      lists: [{ id: 1, name: 'Labelled', list_type: 'recurring' }],
+      templates: [{ id: 1, list_id: 1, name: 'Post letter' }],
+      template_labels: [{ template_id: 1, label_id: 1 }] });
+    expect(res.status).toBe(200);
+    expect(res.body.stats).toMatchObject({ labels: 1, labels_skipped: 1 });
+
+    const data = await exportFor(FRESH);
+    const label = data.labels.find(l => l.name === name);
+    expect(label.color).toBe('#111111');
+    // The imported task still gets the existing label.
+    expect(data.template_labels.some(tl => tl.label_id === label.id)).toBe(true);
+  });
+
+  test.each([
+    ['a comment', { board_comments: [{ id: 1, list_id: 1, card_id: null, body: 'x'.repeat(102_401) }] }, 'body'],
+    ['a card title', { board_cards: [{ id: 1, list_id: 1, column_id: 1, title: 'x'.repeat(8193) }] }, 'title'],
+    ['a label name', { labels: [{ id: 1, name: 'x'.repeat(2001) }] }, 'name'],
+  ])('%s that is too long refuses the whole file and adds nothing', async (_n, extra, field) => {
+    const before = (await exportFor(FRESH)).lists.length;
+    const res = await importFor(FRESH, { version: 1, lists: [{ id: 1, name: 'Nope', list_type: 'board' }], ...extra });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain(field);
+    expect((await exportFor(FRESH)).lists).toHaveLength(before);
+  });
+
+  test('a file over 25 MB is refused as too large, but only once signed in', async () => {
+    const data = { version: 1, padding: 'x'.repeat(26 * 1024 * 1024) };
+    const res = await importFor(FRESH, data);
+    expect(res.status).toBe(413);
+    expect(res.body.error).toBe('That is too large to send');
+    const anon = await request.post('/api/user/import').send({ version: 1, padding: 'x'.repeat(200_000) });
+    expect(anon.status).toBe(401);
+  });
+});
+
+test('the longest texts that can be saved survive export and import', async () => {
+  const board2 = await post(STRANGER, '/api/lists', { name: 'Long texts', list_type: 'board' });
+  const { columns } = (await request.get(`/api/boards/${board2.id}`).set('Authorization', auth(STRANGER))).body;
+  const made = await post(STRANGER, `/api/boards/${board2.id}/cards`, { columnId: columns[0].id, title: 'Long' });
+  // As much as fits beside the JSON around it in one 102,400-byte request.
+  const fits = 'x'.repeat(102_400 - JSON.stringify({ description: '' }).length);
+  const saved = await request.put(`/api/boards/${board2.id}/cards/${made.id}`).set('Authorization', auth(STRANGER)).send({ description: fits });
+  expect(saved.status).toBe(200);
+  await post(STRANGER, `/api/boards/${board2.id}/cards/${made.id}/comments`, { body: 'x'.repeat(102_400 - JSON.stringify({ body: '' }).length) });
+
+  const res = await importFor(STRANGER, await exportFor(STRANGER));
+  expect([res.status, res.body.error]).toEqual([200, undefined]);
+
+  // One character more does not fit in a request at all.
+  const over = await request.post(`/api/boards/${board2.id}/cards/${made.id}/comments`).set('Authorization', auth(STRANGER)).send({ body: 'x'.repeat(102_400) });
+  expect(over.status).toBe(413);
 });
