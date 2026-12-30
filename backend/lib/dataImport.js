@@ -9,6 +9,7 @@
 import crypto from 'crypto';
 import { nip19 } from 'nostr-tools';
 import { isDoneColumnName } from '../utils.js';
+import { cleanLinkUrl, cleanLinkTitle, LINK_TITLE_MAX } from './cardLinks.js';
 
 const BATCH = 1000;
 
@@ -191,6 +192,13 @@ export async function importData(client, userId, data, hash) {
     id: 'int', column_id: 'int', list_id: 'int', title: 'text', description: 'text', priority: 'int', due_date: 'date',
     author_pubkey: 'text', assignee_pubkey: 'text', sort_order: 'int', imported_author_pubkey: 'text', created_at: 'timestamp',
   }, cards.rows);
+
+  // Links, checked as if typed in: a file must not smuggle in an unsafe one.
+  await insertAll(client, 'card_links', { card_id: 'int', url: 'text', title: 'text', added_by: 'text' },
+    get('board_card_links').map(l => ({
+      card_id: cards.ids.get(l.card_id), url: cleanLinkUrl(l.url),
+      title: cleanLinkTitle(l.title)?.slice(0, LINK_TITLE_MAX) ?? null, added_by: userId,
+    })).filter(l => l.card_id && l.url), 'ON CONFLICT (card_id, url) DO NOTHING');
 
   await insertAll(client, 'board_card_tags', { card_id: 'int', tag_id: 'int' },
     get('board_card_tags').map(ct => ({ card_id: cards.ids.get(ct.card_id), tag_id: tagIds.get(ct.tag_id) }))
