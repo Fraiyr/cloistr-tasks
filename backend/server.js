@@ -16,6 +16,7 @@ import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
 import { buildExport } from './lib/dataExport.js';
+import { cleanLinkUrl, cleanLinkTitle, LINK_TITLE_MAX } from './lib/cardLinks.js';
 import { startToday, startTodayQuietly, listDay } from './lib/dailyTasks.js';
 
 // Import nostr-tools for signature verification
@@ -178,7 +179,10 @@ function takeImportSlot(req, res, next) {
   next();
 }
 app.post('/api/user/import', authenticateToken, takeImportSlot, express.json({ limit: '25mb', verify: refuseTooManyEntries }));
-app.use(express.json());
+// A signed request (NIP-98) is checked against the exact bytes it was sent with.
+app.use(express.json({
+  verify: (req, _res, buf) => { if (/^Nostr\s/.test(req.get('authorization') || '')) req.rawBody = buf; },
+}));
 app.use(metricsMiddleware);
 
 // User sync/creation function for Nostr users
@@ -1941,7 +1945,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Board not found' });
     }
 
-    const [colResult, cardResult, tagResult, cardTagResult, checklistRollup] = await Promise.all([
+    const [colResult, cardResult, tagResult, cardTagResult, checklistRollup, linkCounts] = await Promise.all([
       pool.query(`
         SELECT id, name, color, sort_order, collapsed
         FROM board_columns
@@ -1973,6 +1977,11 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
         WHERE card_id IN (SELECT id FROM board_cards WHERE list_id = $1)
         GROUP BY card_id
       `, [listId]),
+      pool.query(`
+        SELECT card_id, COUNT(*)::int AS links FROM card_links
+        WHERE card_id IN (SELECT id FROM board_cards WHERE list_id = $1)
+        GROUP BY card_id
+      `, [listId]),
     ]);
 
     const tagsByCard = {};
@@ -1981,6 +1990,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
       tagsByCard[row.card_id].push({ id: row.tag_id, name: row.name, color: row.color });
     }
 
+    const linksByCard = Object.fromEntries(linkCounts.rows.map(r => [r.card_id, r.links]));
     const checklistByCard = {};
     for (const row of checklistRollup.rows) {
       checklistByCard[row.card_id] = { done: row.done, total: row.total };
@@ -1991,6 +2001,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
     for (const card of cardResult.rows) {
       card.tags = tagsByCard[card.id] || [];
       card.checklist = checklistByCard[card.id] || null;
+      card.link_count = linksByCard[card.id] || 0;
       if (!cardsByColumn[card.column_id]) cardsByColumn[card.column_id] = [];
       cardsByColumn[card.column_id].push(card);
     }
@@ -2009,7 +2020,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
 
 // The caller's cards across every board they can read (Space's Activity
 // widget). Only ?assignee=me exists today. Cards in columns marked is_done are
-// left out unless ?include_done=1. This is the ONE endpoint that also accepts
+// left out unless ?include_done=1. This and /api/cards/:cardId/links also accept
 // NIP-98 (Authorization: Nostr ...), so other Cloistr apps can call it with
 // the user's signer instead of a tasks JWT. See middleware/nip98.js.
 app.get('/api/cards', authenticateTokenOrNip98(() => pool), async (req, res) => {
@@ -2072,6 +2083,77 @@ app.get('/api/cards/:cardId', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Error resolving card:', error);
     res.status(500).json({ error: 'Failed to resolve card' });
+  }
+});
+
+// ── Card links ──────────────────────────────────────────────────────────
+//
+// An address and a title, for people on the board only: signed-out readers of
+// a public board get 401 here and no trace of links on the public route.
+// Also open to signed requests, so another Cloistr app can attach a card.
+
+const linkCard = (needed) => async (req, res, next) => {
+  try {
+    const { cardId } = req.params;
+    const valid = /^\d{1,10}$/.test(cardId) && Number(cardId) <= 2147483647;
+    const { access } = valid ? await cardAccess(pool, cardId, req.user.id) : {};
+    if (!access) return res.status(404).json({ error: 'Card not found' });
+    if (!hasAccess(access, needed)) return res.status(403).json({ error: 'Access denied' });
+    next();
+  } catch (error) {
+    console.error('Error checking card access:', error);
+    res.status(500).json({ error: 'Failed to open card' });
+  }
+};
+const personOrApp = authenticateTokenOrNip98(() => pool);
+
+app.get('/api/cards/:cardId/links', personOrApp, linkCard('read'), async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT id, url, title, added_by, created_at FROM card_links WHERE card_id = $1 ORDER BY id',
+      [req.params.cardId],
+    );
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Error fetching card links:', error);
+    res.status(500).json({ error: 'Failed to load links' });
+  }
+});
+
+app.post('/api/cards/:cardId/links', personOrApp, linkCard('write'), async (req, res) => {
+  try {
+    const { cardId } = req.params;
+    const url = cleanLinkUrl(req.body?.url);
+    if (!url) return res.status(400).json({ error: 'Enter a full web address that starts with https://' });
+    const title = cleanLinkTitle(req.body.title);
+    const titleErr = fieldTooLong(title, 'title', LINK_TITLE_MAX);
+    if (titleErr) return res.status(400).json(titleErr);
+
+    const added = await pool.query(`
+      INSERT INTO card_links (card_id, url, title, added_by) VALUES ($1, $2, $3, $4)
+      ON CONFLICT (card_id, url) DO NOTHING
+      RETURNING id, url, title, added_by, created_at
+    `, [cardId, url, title, req.user.id]);
+    if (added.rows.length) return res.status(201).json(added.rows[0]);
+
+    const existing = await pool.query(
+      'SELECT id, url, title, added_by, created_at FROM card_links WHERE card_id = $1 AND url = $2', [cardId, url]);
+    res.json(existing.rows[0]);
+  } catch (error) {
+    console.error('Error adding card link:', error);
+    res.status(500).json({ error: 'Failed to add link' });
+  }
+});
+
+app.delete('/api/cards/:cardId/links/:linkId', personOrApp, linkCard('write'), async (req, res) => {
+  try {
+    const linkId = toIntOrNull(req.params.linkId);
+    const result = await pool.query('DELETE FROM card_links WHERE id = $1 AND card_id = $2', [linkId, req.params.cardId]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Link not found' });
+    res.status(204).send();
+  } catch (error) {
+    console.error('Error removing card link:', error);
+    res.status(500).json({ error: 'Failed to remove link' });
   }
 });
 

@@ -9,6 +9,7 @@ import LoginScreen from './components/LoginScreen';
 import AuthenticatedApp from './components/AuthenticatedApp';
 import ServerUnreachable from './components/ServerUnreachable';
 import PublicBoardView from './components/PublicBoardView';
+import NewVersionBar from './components/NewVersionBar';
 import { parsePublicBoardPath } from './lib/publicBoard';
 import './App.css';
 
@@ -143,6 +144,7 @@ function App() {
         <RelayReconnectMount />
         <AuthProvider>
           <AppContent />
+          <NewVersionBar />
         </AuthProvider>
       </SharedAuthProvider>
     </ToastProvider>
