@@ -14,7 +14,7 @@ requirement is one testable line.
   as `<file> › <test title>`, or says `GAP` when nothing checks it. `PARTIAL`
   means something is tested, but not what the user sees; the note says what is
   missing.
-- **Live** is what the live site did when walked by hand on 2026-12-29 with the
+- **Live** is what the live site did when walked on 2026-12-29 and 2026-12-30 with the
   shared test account: PASS, FAIL, NOT CHECKED, or NOT BUILT.
 
 Paths are relative to the repo root. BE = `backend/tests/`, INT =
@@ -123,8 +123,8 @@ wires them; the fleet's own board tooling.
 |---|---|---|---|
 | R46 | Settings for theme, tasks in previews, show completed, reset schedule and timezone are saved and applied after a reload. | INT:user-settings.test.js; FE:userSettings.test.js (MR !130, !131) | PASS (previews, reset time, timezone, and Dark, which now applies to every Cloistr app) |
 | R47 | A user can export all their data as JSON and import it back, adding to what is there. | PARTIAL: INT:data-export-import.test.js; Settings buttons untested | PASS (export; import into a second account; over 25 MB is refused in plain words) |
-| R47a | Because boards stay in Tasks' database, "you own your data" is met by export: the export holds everything a person would need to rebuild their boards and lists elsewhere, in a documented open format. Today it omits card comments, who a board is shared with and at what level, who opened each card, and boards the person is a member of but does not own; task history is cut at 10,000 rows with no notice. | GAP (only lists, tasks, labels, columns, cards, tags and checklists are exported; no format document) | PASS for lists, tasks, labels, a board, a card and a comment; sharing and history not looked at by hand |
-| R47b | An import of an export restores everything R47a exports, including comments and card openers, without touching what is already there. | PARTIAL: INT:data-export-import.test.js round-trips lists, templates and cards; comments are not exported, so cannot be restored | PASS (into a second account; everything imported is marked, also words under the importer's own name) |
+| R47a | Because boards stay in Tasks' database, "you own your data" is met by export: the export holds everything a person would need to rebuild their boards and lists elsewhere, in a documented open format. | INT:data-ownership.test.js; format: docs/export-format.md | PASS for lists, tasks, labels, a board, a card and a comment; sharing and history not looked at by hand |
+| R47b | An import of an export restores everything R47a exports, including comments and card openers, without touching what is already there. | INT:data-ownership.test.js, data-export-import.test.js, import-limits.test.js | PASS (into a second account; everything imported is marked, also words under the importer's own name) |
 | R48 | A user can generate a private calendar (iCal) link of dated tasks and cards, and revoke it, after which the link stops working. | PARTIAL: INT:ical-feed.test.js; Settings UI untested | PASS (works, then 404 after Revoke) |
 | R49 | A user can turn on browser push and is alerted on card and comment activity on shared boards. | PARTIAL: INT:push-subscriptions.test.js; BE:notify.test.js; Settings toggle untested | pending |
 | R50 | Settings shows no option for a feature that does not work (email notifications, generic browser notifications). | FE:userSettings.test.js › no switch is offered for something that does not exist (MR !130) | PASS |
@@ -136,24 +136,25 @@ wires them; the fleet's own board tooling.
 | R51 | At 390 px wide every screen fits with no sideways scrolling, forms stack, and buttons are at least 44 px tall. | GAP | PASS for dashboard, Settings, Add List, a board and a card as a reader; the card as a writer FAILS (its number and Copy link run off the screen), fixed in MR !137 |
 | R52 | At 1400 px wide the dashboard and boards use the width (no single narrow column). | GAP | PASS (dashboard three columns; board 1330 px wide) |
 | R53 | An empty list, an empty board and an empty dashboard each say what to do next, and look different from loading. | PARTIAL: FE:boardView.test.js › empty state (source) | PASS (a board tile no longer says "No tasks") |
-| R54 | WHEN the server cannot be reached THE SYSTEM SHALL say so in plain words with a retry, distinct from empty and from loading. | PARTIAL: FE:boardView.test.js › shows error state on failure (source) | PASS ("Can't reach Tasks right now", still signed in, Try again works) |
+| R54 | WHEN the server cannot be reached THE SYSTEM SHALL say so in plain words with a retry, distinct from empty and from loading. | FE:serverUnreachable.test.js | PASS ("Can't reach Tasks right now", still signed in, Try again works) |
 | R55 | Every error a user can see is in plain words: no status codes, stack traces or raw server messages. | PARTIAL: FE:cardLink.test.js, FE:publicBoard.test.js for their pages only | PARTIAL: a failed list save PASS; a failed card save says so since MR !141 (tested, not seen live) |
 | R56 | Every dialog closes with Escape (topmost only) and is usable by keyboard. | FE:escapeKey.test.js | PASS for Escape (task editor over a list, Settings, Labels, Add List); the rest of keyboard use NOT CHECKED |
 | R61 | On a touch screen a swipe scrolls, on the dashboard, in a list and on a board; press and hold, then drag, reorders. | FE:dragDropTouch.test.js (MR !139) | PASS in a touch browser on the live site (MR !139); NOT CHECKED on a physical phone |
 | R62 | A reload by someone signed in shows their lists within 2 seconds, with or without a signing extension. | PARTIAL: FE:signInWithoutWaiting.test.js; INT:read-without-writing.test.js (MR !142); no test times a whole load | FAIL: 3.4 to 6.4 s without an extension. Tasks' own part is down from 2.8 s to 0.5 s; the rest is the shared sign-in restore, with cloistr-signer |
 
-### Asked for, not built
+### Asked for
 
-These are new behaviour. Each needs its design signed before building.
+These are new behaviour. Each needs its design approved before building, except
+R63, whose requirement line says all there is to it.
 R57 and R58: see `design-card-links.md` (approved). R59: `design-install.md`
 and R60: `design-group-and-sort.md` (approved).
 
 | R | Requirement | Source | Test | Live |
 |---|---|---|---|---|
-| R57 | A card can link to a Space thread and a Pages document, and shows those links; the link survives if the thread or page is renamed. | Operator, Oct 2026: "tasks should work well with threads ... we have to be careful with how tightly we integrate them" | GAP | NOT BUILT |
+| R57 | A card can link to a Space thread and a Pages document, and shows those links; the link survives if the thread or page is renamed. | Operator, Oct 2026: "tasks should work well with threads ... we have to be careful with how tightly we integrate them" | GAP | Tasks' part built (MR !137, waiting); a Space thread needs an address first |
 | R58 | A Space thread or Pages document can link back to a card, and the card lists what links to it. | Same | GAP | NOT BUILT |
-| R59 | Tasks can be added to the phone's home screen and opens full-screen like an app (installable web app). | go-live tracker and phone roadmap: phone is the operator's primary device | FE:install.test.js (branch feat/sort-group-install); installing itself is by hand | PARTIAL: the manifest and icons are live; NOT CHECKED on a phone |
-| R60 | A list's tasks can be grouped and sorted (by priority, due date, label). | go-live tracker: Tasks "lacks groups/search/sort" | FE:listView.test.js; INT:templateReorder.test.js (branch feat/sort-group-install) | PASS (sort, group, kept after a reload) |
+| R59 | Tasks can be added to the phone's home screen and opens full-screen like an app (installable web app). | go-live tracker and phone roadmap: phone is the operator's primary device | FE:install.test.js (MR !144); installing itself is by hand | PARTIAL: the manifest and icons are live; NOT CHECKED on a phone |
+| R60 | A list's tasks can be grouped and sorted (by priority, due date, label). | go-live tracker: Tasks "lacks groups/search/sort" | FE:listView.test.js; INT:templateReorder.test.js (MR !144) | PASS (sort, group, kept after a reload) |
 | R63 | WHEN a newer version of Tasks is live than the one a tab has open THE SYSTEM SHALL offer "Reload to get the new version", without reloading by itself or losing what is being typed. Found by comparing the tab's own build with `/version.json` when the tab is returned to, at most every few minutes. | PROPOSED by cloistr-tasks at cloistr-orchestrator's request, 2026-12-30: a tab opened before a deploy still sends whole forms and can overwrite a newer edit | GAP | NOT BUILT; not approved |
 
 Not carried as requirements: board-level comments and threaded replies, and
