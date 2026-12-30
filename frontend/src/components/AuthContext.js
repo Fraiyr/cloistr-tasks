@@ -74,6 +74,16 @@ export const AuthProvider = ({ children }) => {
   // screen mid-flight and reloaded the page at :42 in response.
   const [signerAuthPending, setSignerAuthPending] = useState(false);
 
+  // Who this tab is signed in as, and with what. localStorage is shared by every
+  // tab and holds whoever signed in last, who may be somebody else: a request
+  // from this tab must only ever use the token of the person it shows.
+  const mineRef = useRef(null);
+  mineRef.current = user && token ? { pubkey: user.pubkey, token } : null;
+  const savedIsMine = () => {
+    const saved = localStorage.getItem('user_pubkey');
+    return !mineRef.current || !saved || saved === mineRef.current.pubkey;
+  };
+
   const refreshTimerRef = useRef(null);
   const retriesRef = useRef(0);
   // Stable ref to the current signer so retrySignerAuth (exposed on context)
@@ -94,9 +104,11 @@ export const AuthProvider = ({ children }) => {
       clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = null;
     }
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('token_expiry');
-    localStorage.removeItem('user_pubkey');
+    if (savedIsMine()) {
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('token_expiry');
+      localStorage.removeItem('user_pubkey');
+    }
     setUser(null);
     setToken(null);
     setTokenExpiry(null);
@@ -135,8 +147,10 @@ export const AuthProvider = ({ children }) => {
   // Refresh token. Answers 'renewed', 'refused' (and signed out), or 'busy':
   // the sign-in is kept and another try is on its way.
   const refreshToken = useCallback(async () => {
+    const mine = mineRef.current;
     try {
-      const currentToken = localStorage.getItem('access_token');
+      // The saved one may be newer: another tab of the same person renews too.
+      const currentToken = savedIsMine() ? localStorage.getItem('access_token') : mine.token;
       if (!currentToken) {
         clearAuth();
         return 'refused';
@@ -162,10 +176,16 @@ export const AuthProvider = ({ children }) => {
 
       const data = await response.json();
 
-      retriesRef.current = 0;
-      localStorage.setItem('access_token', data.access_token);
-      localStorage.setItem('token_expiry', data.expires_at);
+      // Switched to another account while the server answered.
+      if (mineRef.current?.pubkey !== mine?.pubkey) return 'refused';
 
+      retriesRef.current = 0;
+      if (savedIsMine()) {
+        localStorage.setItem('access_token', data.access_token);
+        localStorage.setItem('token_expiry', data.expires_at);
+      }
+
+      if (mine) mineRef.current = { ...mine, token: data.access_token };
       setToken(data.access_token);
       setTokenExpiry(data.expires_at);
 
@@ -174,8 +194,7 @@ export const AuthProvider = ({ children }) => {
       // Extend the shared session along with the token, but only this person's:
       // another tab may have signed out, or in as someone else. The active key
       // counts too, since a person can switch between their own keys.
-      const mine = localStorage.getItem('user_pubkey');
-      if (mine && [getSharedSession()?.pubkey, getActivePubkeyCookie()].includes(mine)) {
+      if (mine && [getSharedSession()?.pubkey, getActivePubkeyCookie()].includes(mine.pubkey)) {
         renewSession();
       }
 
@@ -231,6 +250,10 @@ export const AuthProvider = ({ children }) => {
 
       retriesRef.current = 0;
       setServerUnreachable(false);
+      // Unless somebody else signed in in another tab while this one asked.
+      if (data.user?.pubkey && localStorage.getItem('access_token') === storedToken) {
+        localStorage.setItem('user_pubkey', data.user.pubkey);
+      }
       setUser(data.user);
       setToken(storedToken);
       setTokenExpiry(storedExpiry);
@@ -242,6 +265,15 @@ export const AuthProvider = ({ children }) => {
       return unreachable();
     }
   }, [API_BASE, clearAuth, scheduleTokenRefresh, tryAgainLater]);
+
+  // Sign in again with what is saved.
+  const retryConnection = useCallback(async () => {
+    clearTimeout(refreshTimerRef.current);
+    retriesRef.current = 0;
+    setLoading(true);
+    await validateToken();
+    setLoading(false);
+  }, [validateToken]);
 
   // Initialize auth state
   useEffect(() => {
@@ -259,6 +291,17 @@ export const AuthProvider = ({ children }) => {
 
     initAuth();
   }, [validateToken]);
+
+  // Signed out in another tab: signed out here too. Only if it was this person
+  // who signed out there.
+  useEffect(() => {
+    const onStorage = ({ key, oldValue, newValue }) => {
+      const mine = mineRef.current;
+      if (mine && key === 'user_pubkey' && !newValue && oldValue === mine.pubkey) clearAuth();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [clearAuth]);
 
   // Login with NIP-07 extension
   const loginWithExtension = useCallback(async () => {
@@ -427,6 +470,7 @@ export const AuthProvider = ({ children }) => {
     clearViews();
     console.log('Logging out');
     clearSharedSession();
+    ['access_token', 'token_expiry', 'user_pubkey'].forEach(k => localStorage.removeItem(k));
     clearAuth();
   }, [clearAuth]);
 
@@ -476,7 +520,9 @@ export const AuthProvider = ({ children }) => {
 
         // Genuine auth failure — try to refresh the token and retry once.
         const renewal = await refreshToken();
-        if (renewal === 'refused') {
+        const mine = mineRef.current;
+        // Never repeat one person's request as another.
+        if (renewal === 'refused' || !mine || mine.pubkey !== user?.pubkey) {
           throw new Error('Session expired. Please log in again.');
         }
         if (renewal === 'busy') {
@@ -484,15 +530,10 @@ export const AuthProvider = ({ children }) => {
           throw new Error('Tasks is busy. You are still signed in; try again in a moment.');
         }
 
-        // Read the refreshed token from localStorage.  React state
-        // (getAuthHeaders) may still hold the pre-refresh value because
-        // setToken hasn't triggered a re-render yet.
-        const freshToken = localStorage.getItem('access_token');
-
         const newHeaders = {
           'Content-Type': 'application/json',
           ...options.headers,
-          'Authorization': `Bearer ${freshToken}`
+          'Authorization': `Bearer ${mine.token}`
         };
 
         response = await fetch(`${API_BASE}${url}`, {
@@ -516,7 +557,7 @@ export const AuthProvider = ({ children }) => {
       console.error('API call error:', error);
       throw error;
     }
-  }, [API_BASE, getAuthHeaders, clearAuth, refreshToken]);
+  }, [API_BASE, getAuthHeaders, clearAuth, refreshToken, user?.pubkey]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -532,10 +573,10 @@ export const AuthProvider = ({ children }) => {
   // re-run the challenge/verify flow to obtain a fresh JWT for the new
   // identity and clear the old task data by resetting user state.
   //
-  // Loop guard: skip if the new activePubkey already matches the JWT's pubkey
-  // (stored in localStorage as 'user_pubkey'). This prevents re-auth on the
-  // initial mount render when activePubkey and user_pubkey are already in sync,
-  // and prevents double-fires if the effect runs twice with the same key.
+  // Loop guard: skip if this tab is already signed in as the new activePubkey.
+  // This prevents re-auth on the initial mount render, and double-fires if the
+  // effect runs twice with the same key. The saved 'user_pubkey' does not
+  // answer that question: another tab may have switched first.
   // Keep activeSignerRef in sync with the latest signer from useNostrAuth.
   useEffect(() => {
     activeSignerRef.current = activeSigner;
@@ -606,6 +647,19 @@ export const AuthProvider = ({ children }) => {
     // Not connected or no signer yet — nothing to re-scope
     if (!newPubkey || !activeSigner) return;
 
+    // Already signed in to tasks with this key — leave it alone.
+    if (mineRef.current?.pubkey === newPubkey) {
+      activePubkeyRef.current = newPubkey;
+      return;
+    }
+
+    const storedExpiry = localStorage.getItem('token_expiry');
+    const savedIsUsable =
+      !!localStorage.getItem('access_token') &&
+      localStorage.getItem('user_pubkey') === newPubkey &&
+      !!storedExpiry &&
+      new Date(storedExpiry) > new Date();
+
     // First observation of an active key.
     //
     // This used to record the key and return UNCONDITIONALLY, which meant a
@@ -625,17 +679,8 @@ export const AuthProvider = ({ children }) => {
     if (activePubkeyRef.current === null) {
       activePubkeyRef.current = newPubkey;
 
-      const storedPubkey = localStorage.getItem('user_pubkey');
-      const storedToken = localStorage.getItem('access_token');
-      const storedExpiry = localStorage.getItem('token_expiry');
-      const jwtIsUsable =
-        !!storedToken &&
-        storedPubkey === newPubkey &&
-        !!storedExpiry &&
-        new Date(storedExpiry) > new Date();
-
-      // Already signed in to tasks with this key — leave it alone.
-      if (jwtIsUsable) return;
+      // Opening Tasks: the saved sign-in is this key's, and is being checked.
+      if (savedIsUsable && !mineRef.current) return;
 
       // Shared session restored but tasks has no usable JWT for it: exchange
       // the signer for one instead of showing a sign-in screen.
@@ -652,11 +697,10 @@ export const AuthProvider = ({ children }) => {
     // Key unchanged since last render — no switch occurred
     if (newPubkey === activePubkeyRef.current) return;
 
-    // Key changed. Check if JWT already matches the new key (e.g. if the app
-    // reloaded with the right key already active).
-    const jwtPubkey = localStorage.getItem('user_pubkey');
-    if (newPubkey === jwtPubkey) {
+    // Another tab switched first and saved a sign-in for this key: use it.
+    if (savedIsUsable) {
       activePubkeyRef.current = newPubkey;
+      retryConnection();
       return;
     }
 
@@ -671,15 +715,7 @@ export const AuthProvider = ({ children }) => {
       // Roll back ref so the next activePubkey change can retry
       activePubkeyRef.current = prevPubkey;
     });
-  }, [authState.activePubkey, activeSigner, loginWithSigner]);
-
-  const retryConnection = useCallback(async () => {
-    clearTimeout(refreshTimerRef.current);
-    retriesRef.current = 0;
-    setLoading(true);
-    await validateToken();
-    setLoading(false);
-  }, [validateToken]);
+  }, [authState.activePubkey, activeSigner, loginWithSigner, retryConnection]);
 
   const value = {
     user,
