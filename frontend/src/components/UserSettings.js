@@ -443,10 +443,13 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                         const text = await file.text();
                         const data = JSON.parse(text);
                         if (!window.confirm(`Import ${data.lists?.length || 0} lists and boards, ${data.templates?.length || 0} tasks and ${data.board_cards?.length || 0} cards? They are added next to what you already have.`)) return;
-                        const res = await apiCall('/user/import', {
-                          method: 'POST',
-                          body: JSON.stringify(data),
-                        });
+                        const send = (path) => apiCall(path, { method: 'POST', body: JSON.stringify(data) });
+                        let res = await send('/user/import');
+                        if (res.status === 409) {
+                          const { error } = await res.json();
+                          if (!window.confirm(`${error}\n\nImport a second copy?`)) return;
+                          res = await send('/user/import?again=1');
+                        }
                         if (res.status === 413) {
                           alert('That file is too large. The limit is 25 MB.');
                         } else if (res.ok) {

@@ -31,8 +31,11 @@ program that reads JSON can use it, and "Import Data" reads it back.
 - A file can claim anything, so who wrote what is never taken as fact. Comments
   are stored as yours, and every one is labelled "imported", with the key of the
   person the file names, even when that is you. Cards are marked the same way.
-- One import runs at a time per person, and two in all. Others are asked to try
-  again in a minute.
+- A file you have already imported is not added again while any list from it is
+  still there, unless you confirm that you want a second copy.
+- One import runs at a time. Others are asked to try again in a minute.
+- A file can hold up to 100,000 entries (lists, tasks, cards, comments and days of
+  history together). One with more is refused and nothing is added.
 - The largest file accepted is 25 MB. Names and titles can be up to 8,192
   characters (labels 2,000), and descriptions, comments and checklist items up
   to 102,400. A file that goes over is refused and nothing is added.

@@ -212,6 +212,9 @@ async function insertSampleData(pool) {
   }
 }
 
+// Any fixed number, the same in every version of Tasks.
+const SETUP_LOCK = 7_263_001;
+
 // Main initialization function
 async function initializeDatabase() {
   const dbName = process.env.DB_NAME || 'taskmanager';
@@ -232,6 +235,14 @@ async function initializeDatabase() {
     // Step 2: Connect to the target database
     const pool = createPool(dbName);
 
+    // One process at a time from here. Two starting together would both run a
+    // new migration, and the slower one would exit. The lock belongs to an open
+    // transaction, not to the session, because PgBouncer shares sessions; the
+    // server frees it if this process dies.
+    const lock = await pool.connect();
+    await lock.query('BEGIN');
+    await lock.query('SELECT pg_advisory_xact_lock($1)', [SETUP_LOCK]);
+
     // Step 3: Check if tables exist
     const hastables = await tablesExist(pool);
 
@@ -249,6 +260,9 @@ async function initializeDatabase() {
 
     // Step 5: Insert sample data if needed
     await insertSampleData(pool);
+
+    await lock.query('COMMIT');
+    lock.release();
 
     // Step 6: Verify setup
     const verification = await pool.query(`
