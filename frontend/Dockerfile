@@ -61,7 +61,8 @@ ENV CLOISTR_RELAY_URL="" \
     CLOISTR_DISCOVERY_URL="" \
     CLOISTR_APP_URL="" \
     CLOISTR_ENVIRONMENT="" \
-    CLOISTR_BASE_DOMAIN=""
+    CLOISTR_BASE_DOMAIN="" \
+    CLOISTR_CSP_HEADER="Content-Security-Policy-Report-Only"
 
 USER nginx
 

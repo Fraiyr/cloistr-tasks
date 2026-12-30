@@ -92,6 +92,14 @@ server {
     location / {
         root /usr/share/nginx/html;
         index index.html;
+        # Content-Security-Policy: the page runs only scripts from its own address.
+        # CLOISTR_CSP_HEADER is the header's NAME. The image sets it to
+        # Content-Security-Policy-Report-Only, which blocks nothing and writes what it
+        # would have blocked to the browser's console. A deployment enforces the policy
+        # by setting it to Content-Security-Policy.
+        # Pictures, media and connections stay open to any https/wss address: people's
+        # avatars, relays and file servers can be anywhere.
+        add_header ${CLOISTR_CSP_HEADER} "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
         # Ask before reusing: index.html names the current build's files.
         add_header Cache-Control "no-cache" always;
         try_files $uri $uri/ /index.html;
