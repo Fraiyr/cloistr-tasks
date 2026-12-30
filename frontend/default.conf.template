@@ -26,6 +26,8 @@ server {
     # Importing a backup: the backend takes 25 MB here, nginx's default is 1 MB.
     location = /api/user/import {
         client_max_body_size 25m;
+        # A large file takes longer than the usual 60 s on a busy day.
+        proxy_read_timeout 300s;
         set $upstream_backend "${TASKS_BACKEND_HOST}";
         proxy_pass http://$upstream_backend;
         proxy_http_version 1.1;

@@ -9,7 +9,8 @@
 //   - "Copy link" copies the card URL
 //   - Escape on an open card closes only the card; the board stays open
 //
-// Not part of `npm test` (the unit suite has no browser). Run it with:
+// Not part of `npm test` (the unit suite has no browser). CI runs it in the
+// `browser` job, after sharing.mjs. By hand:
 //   npm run build && node e2e/card-deeplink.mjs
 // It needs playwright-core and a Playwright Chromium; point PLAYWRIGHT_FROM at
 // any node_modules directory that has playwright-core if this one does not.
@@ -20,7 +21,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(process.env.PLAYWRIGHT_FROM ? path.join(process.env.PLAYWRIGHT_FROM, 'x') : import.meta.url);
-const { chromium } = require('playwright-core');
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('playwright-core')); }
 
 const DIST = path.resolve(here, '../dist');
 const SHOTS = process.env.SHOTS_DIR || null;
@@ -53,7 +55,8 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, ORIGIN);
   if (url.pathname.startsWith('/api/')) return api(req, res, url);
   if (url.pathname === '/config.js') { res.writeHead(200, { 'content-type': 'application/javascript' });
-    return res.end(`window.__CLOISTR_CONFIG__=${JSON.stringify({ appUrl: ORIGIN, environment: 'production', relayUrl: 'wss://127.0.0.1:9', signerUrl: 'http://127.0.0.1:9' })};`); }
+    return res.end(`window.__CLOISTR_CONFIG__=${JSON.stringify({ appUrl: ORIGIN, environment: 'staging', baseDomain: 'localhost',
+      relayUrl: 'wss://127.0.0.1:9', signerUrl: 'http://127.0.0.1:9', blossomUrl: 'http://127.0.0.1:9', discoveryUrl: 'http://127.0.0.1:9' })};`); }
   let f = path.join(DIST, url.pathname);
   if (!f.startsWith(DIST) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(DIST, 'index.html'); // try_files fallback
   const type = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.json': 'application/json' }[path.extname(f)] || 'application/octet-stream';
@@ -61,7 +64,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(r => server.listen(PORT, r));
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--no-sandbox'] });
 const NIP07 = `window.nostr = { getPublicKey: async () => '${PK}',
   signEvent: async (e) => ({ ...e, pubkey: '${PK}', id: '0'.repeat(64), sig: '0'.repeat(128) }) };`;
 let failed = 0;
@@ -80,7 +83,8 @@ async function ctx() {
   await page.waitForTimeout(2500);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'a1-signed-out.png') });
   check(page.url() === ORIGIN + '/card/231', 'signed out: URL is still /card/231 at the sign-in screen (' + page.url() + ')');
-  await page.getByText('Other login methods').click();
+  await page.locator('.main-content').getByRole('button', { name: 'Sign In' }).click();
+  await page.getByText(/Other (login methods|ways to sign in)/).click();
   await page.waitForTimeout(400);
   const btn = page.getByRole('button', { name: /extension|nip-07|browser/i }).first();
   await btn.click({ timeout: 5000 });
@@ -98,12 +102,13 @@ async function ctx() {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'a3-after-escape.png') });
-  check(new URL(page.url()).pathname === '/', 'closing the card returns the address bar to / (' + page.url() + ')');
+  check(new URL(page.url()).pathname === '/list/7', "closing the card leaves its board's address (" + page.url() + ')');
   check(await page.locator('.board-card-modal').count() === 0, 'Escape closed the card');
   check(await page.locator('.board-modal').isVisible(), 'the same Escape left the board open');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   check(await page.locator('.board-modal').count() === 0, 'a second Escape closes the board');
+  check(new URL(page.url()).pathname === '/', 'and returns the address bar to / (' + page.url() + ')');
   await c.close();
 }
 

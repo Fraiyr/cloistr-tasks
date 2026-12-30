@@ -3,6 +3,7 @@ import renderMarkdown from '../lib/renderMarkdown';
 import { cardUrl, copyText } from '../lib/cardLink';
 import { commentAuthor, formatPubkey, parsePubkeyInput } from '../lib/pubkeyDisplay';
 import { useEscapeKey } from '../lib/escapeKey';
+import CardLinks from './CardLinks';
 
 // The author's name comes from the key that signed in to post the comment.
 // A poster-supplied label is shown after it, marked as unverified.
@@ -628,6 +629,8 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
             </form>
           )}
         </div>
+
+        <CardLinks cardId={card.id} canWrite={canWrite} apiCall={apiCall} onChanged={onBoardChanged} />
 
         {/* Save / Delete actions */}
         {saveError && <p role="alert" style={{ color: 'var(--danger, #dc2626)' }}>{saveError}</p>}

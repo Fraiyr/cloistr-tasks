@@ -9,6 +9,7 @@ import LoginScreen from './components/LoginScreen';
 import AuthenticatedApp from './components/AuthenticatedApp';
 import ServerUnreachable from './components/ServerUnreachable';
 import PublicBoardView from './components/PublicBoardView';
+import NewVersionBar from './components/NewVersionBar';
 import { parsePublicBoardPath } from './lib/publicBoard';
 import './App.css';
 
@@ -28,7 +29,7 @@ function RelayReconnectMount() {
 }
 
 function AppContent() {
-  const { isAuthenticated, loading, signerError, signerAuthPending, clearSignerError, retrySignerAuth, serverUnreachable, retryConnection } = useAuth();
+  const { user, isAuthenticated, loading, signerError, signerAuthPending, clearSignerError, retrySignerAuth, serverUnreachable, retryConnection } = useAuth();
   // Hold rendering while the SHARED session is still resolving.
   //
   // Without this, a 100ms timer was the only thing gating the decision, so an
@@ -126,7 +127,9 @@ function AppContent() {
     );
   }
 
-  return view === 'app' ? <AuthenticatedApp /> : <LoginScreen />;
+  // One person, one page: a different account starts afresh, so no open form,
+  // list or pending delete of the first one is left.
+  return view === 'app' ? <AuthenticatedApp key={user.pubkey} /> : <LoginScreen />;
 }
 
 function App() {
@@ -143,6 +146,7 @@ function App() {
         <RelayReconnectMount />
         <AuthProvider>
           <AppContent />
+          <NewVersionBar />
         </AuthProvider>
       </SharedAuthProvider>
     </ToastProvider>
