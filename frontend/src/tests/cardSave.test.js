@@ -87,3 +87,16 @@ test('a failed save says so and keeps the changes', async () => {
   expect(screen.getByText('Save Changes')).toBeTruthy();
   expect(onCardUpdated).not.toHaveBeenCalled();
 });
+
+test.each([
+  ['someone else', 'c'.repeat(64), /Imported from a file\. It says npub1.* opened this card; that is not verified\./],
+  ['the importer', 'a'.repeat(64), /^Imported from a file\.$/],
+])('an imported card is marked when its file names %s', (_name, imported_author_pubkey, text) => {
+  open({ author_pubkey: 'a'.repeat(64), imported_author_pubkey });
+  expect(document.querySelector('.board-card-imported').textContent).toMatch(text);
+});
+
+test('a card made in Tasks has no such mark', () => {
+  open({ author_pubkey: THEM, imported_author_pubkey: null });
+  expect(document.querySelector('.board-card-imported')).toBeNull();
+});

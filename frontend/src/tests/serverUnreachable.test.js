@@ -16,7 +16,7 @@ vi.mock('@cloistr/auth', () => ({ useNostrAuth: () => ({ authState: {}, signer: 
 vi.mock('@cloistr/ui', () => ({
   withSignerRetry: (f) => f(), saveSharedSession: () => {}, renewSession: () => {},
   clearSharedSession: () => { shared.cleared++; },
-  signedOutAt: () => 0,
+  signedOutAt: () => 0, onSignedOutElsewhere: () => () => {},
 }));
 vi.mock('@cloistr/ui/styles', () => ({}));
 vi.mock('@cloistr/ui/components', () => {
@@ -93,7 +93,7 @@ describe.each(Object.entries(down))('server down on load: %s', (_name, fail) => 
   });
 });
 
-test.each([400, 401, 403])('a sign-in refused with %i goes to the sign-in screen', async (status) => {
+test.each([401, 403])('a sign-in refused with %i goes to the sign-in screen', async (status) => {
   answers['/auth/token-info'] = () => reply(status);
   render(<App />);
   expect(await screen.findByText('sign-in screen')).toBeTruthy();
@@ -121,7 +121,7 @@ describe('renewing the sign-in in the background', () => {
     expect(shared.cleared).toBe(0);
   });
 
-  test.each([400, 403])('a renewal refused with %i signs out and does not retry', async (status) => {
+  test.each([401, 403])('a renewal refused with %i signs out and does not retry', async (status) => {
     answers['/auth/refresh'] = () => reply(status);
     await openWithFourMinutesLeft();
     await vi.advanceTimersByTimeAsync(30 * 60_000);

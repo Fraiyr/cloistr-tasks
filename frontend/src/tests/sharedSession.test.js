@@ -186,12 +186,28 @@ describe('someone signed out in another Cloistr app', () => {
     expect(asked('/auth/token-info')).toBe(false);
   });
 
-  test('a sign-in from before the time was kept does not survive it', async () => {
+  test('a sign-in from before the time was kept counts as made now, once', async () => {
     saveToken();
     localStorage.removeItem('token_saved_at');
     signOutElsewhere(Date.now() - 1000);
     show();
+    await screen.findByText('signed in');
+    signOutElsewhere(Date.now() + 1000);
+    cleanup();
+    show();
     await screen.findByText('signed out');
+  });
+
+  test('while Tasks is open: it signs out by itself, without a request or a reload', async () => {
+    saveToken(later(), Date.now() - 60_000);
+    show();
+    await screen.findByText('signed in');
+    const before = fetch.mock.calls.length;
+    signOutElsewhere(Date.now() - 1000);
+    fireEvent.focus(window);
+    await screen.findByText('signed out');
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(fetch.mock.calls.length).toBe(before);
   });
 
   test('before the last sign-in here: it stays signed in', async () => {
