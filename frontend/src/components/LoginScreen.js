@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Header, LoginModal } from '@cloistr/ui/components';
 import { useNostrAuth } from '@cloistr/auth';
 import { useAuth } from './AuthContext';
@@ -10,6 +10,7 @@ function LoginScreen() {
   const { authState } = useNostrAuth();
   const { loginWithSigner, loading } = useAuth();
   const signerLoginAttempted = useRef(false);
+  const [showLogin, setShowLogin] = useState(false);
 
   // Run the tasks backend challenge/verify as soon as a connected signer is
   // available — from EITHER the LoginModal OR a silent SSO restore driven by
@@ -32,6 +33,7 @@ function LoginScreen() {
   // signer is set and the modal closes before the effect above runs; the ref
   // guard keeps the two paths from double-firing loginWithSigner.
   const handleClose = async () => {
+    setShowLogin(false);
     if (authState.signer && !signerLoginAttempted.current) {
       signerLoginAttempted.current = true;
       try {
@@ -56,12 +58,22 @@ function LoginScreen() {
 
   return (
     <div className="app">
-      {/* Unified chrome on the pre-auth landing too (logo, apps menu, theme).
-          auth={{authenticated:false}} with no onSignIn suppresses a redundant
-          Sign In button — the page's own LoginModal below handles login. */}
-      <Header activeServiceId="tasks" auth={{ authenticated: false }} signerUrl={SIGNER_URL} />
+      <Header
+        activeServiceId="tasks"
+        auth={{ authenticated: false, onSignIn: () => setShowLogin(true) }}
+        signerUrl={SIGNER_URL}
+      />
+      <div className="main-content">
+        <div className="empty-state">
+          <h1>Tasks</h1>
+          <p>Daily routines, to-do lists and shared boards.</p>
+          <button type="button" className="btn btn-primary" onClick={() => setShowLogin(true)}>
+            Sign In
+          </button>
+        </div>
+      </div>
       <LoginModal
-        isOpen={true}
+        isOpen={showLogin}
         onClose={handleClose}
         signerUrl={SIGNER_URL}
       />

@@ -44,7 +44,14 @@ export function resolveAuthView({
   signerAuthPending,
   hasSharedSession,
   retrying,
+  serverUnreachable = false,
 }) {
+  // A saved sign-in that could not be checked. Ahead of the signer views: they
+  // need the same server, so they would blame the signer for its silence.
+  if (serverUnreachable && !isAuthenticated && !loading && !initializing) {
+    return 'server-unreachable';
+  }
+
   // An automatic signer->JWT exchange is in flight, INCLUDING the waits between
   // its retries. Must be checked before the `loading` gate, because `loading` is
   // false during exactly those waits.

@@ -155,3 +155,4 @@ version-json:
   script:
     - for i in $(seq 1 30); do wget -qO- http://appundertest:8080/ >/dev/null 2>&1 && break; sleep 2; done
     - sh frontend/tests/version-json.sh http://appundertest:8080 "$CI_COMMIT_SHA"
+    - sh frontend/tests/static-files.sh http://appundertest:8080
