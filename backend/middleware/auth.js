@@ -1,6 +1,7 @@
 // middleware/auth.js - Nostr authentication with JWT sessions
 import dotenv from 'dotenv';
 import jwt from 'jsonwebtoken';
+import promClient from 'prom-client';
 
 dotenv.config();
 
@@ -63,6 +64,15 @@ function issueJWT(pubkey, additionalClaims = {}) {
   };
 }
 
+// Requests that do not say which account their page shows. From pages it should
+// fall to nothing once nobody has an older one open; then the name can be required.
+const requestsWithoutAccount = new promClient.Counter({
+  name: 'tasks_requests_without_account_total',
+  help: 'Signed-in requests without X-Tasks-Account',
+  labelNames: ['from'],
+  registers: [],
+});
+
 // Authentication middleware - validates JWT and sets req.user
 const authenticateToken = async (req, res, next) => {
   try {
@@ -84,6 +94,18 @@ const authenticateToken = async (req, res, next) => {
         error: 'Invalid or expired token',
         action: 'login_required'
       });
+    }
+
+    // A page names the account it shows. The token can be another's: tabs of one
+    // browser share the saved sign-in, and somebody else may have signed in since.
+    const page = req.headers['x-tasks-account'];
+    if (page && page.toLowerCase() !== user.pubkey) {
+      return res.status(409).json({ error: 'Another account is signed in', code: 'ACCOUNT_CHANGED' });
+    }
+    // Browsers send Sec-Fetch-Mode, programs do not. token-info is how a page
+    // that is opening learns whose token it has.
+    if (!page && req.path !== '/api/auth/token-info') {
+      requestsWithoutAccount.inc({ from: req.headers['sec-fetch-mode'] ? 'page' : 'other' });
     }
 
     // Add user to request object
@@ -179,6 +201,7 @@ export {
   requireOwnership,
   verifyJWT,
   issueJWT,
+  requestsWithoutAccount,
   JWT_SECRET,
   JWT_EXPIRES_IN
 };

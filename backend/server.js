@@ -11,7 +11,7 @@ import webpush from 'web-push';
 import { initializeDatabase, createPool, createAppPool } from './database/init.js';
 import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
 import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
-import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js';
+import { authenticateToken, optionalAuth, issueJWT, requestsWithoutAccount } from './middleware/auth.js';
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
@@ -112,6 +112,7 @@ const httpRequestsTotal = new promClient.Counter({
   labelNames: ['method', 'route', 'status_code']
 });
 register.registerMetric(httpRequestsTotal);
+register.registerMetric(requestsWithoutAccount);
 
 const activeConnections = new promClient.Gauge({
   name: 'http_active_connections',

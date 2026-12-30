@@ -32,6 +32,11 @@ const signInRefused = (response) => [401, 403].includes(response.status);
 // Retry-After says, then stop. The next request or page load checks again.
 const MAX_RETRIES = 5;
 const RETRY_MS = 60 * 1000;
+// Every request names the account this tab shows; the server refuses it (409)
+// when the token is somebody else's.
+const named = (pubkey) => (pubkey ? { 'X-Tasks-Account': pubkey } : {});
+const isSomebodyElse = async (response) => response.status === 409
+  && (await response.clone().json().catch(() => ({}))).code === 'ACCOUNT_CHANGED';
 const isBusy = (response) => response.status === 429 || response.status >= 500;
 
 // When the saved sign-in was made. Renewing the token does not move it, or an
@@ -172,13 +177,14 @@ export const AuthProvider = ({ children }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${currentToken}`
+          'Authorization': `Bearer ${currentToken}`,
+          ...named(mine?.pubkey)
         }
       });
 
       if (!response.ok) {
         console.error('Token refresh failed:', response.status);
-        if (signInRefused(response)) {
+        if (signInRefused(response) || await isSomebodyElse(response)) {
           clearAuth();
           return 'refused';
         }
@@ -428,9 +434,10 @@ export const AuthProvider = ({ children }) => {
   const getAuthHeaders = useCallback(() => {
     if (!token) return {};
     return {
-      'Authorization': `Bearer ${token}`
+      'Authorization': `Bearer ${token}`,
+      ...named(user?.pubkey)
     };
-  }, [token]);
+  }, [token, user?.pubkey]);
 
   // Make authenticated API call
   const apiCall = useCallback(async (url, options = {}) => {
@@ -478,7 +485,8 @@ export const AuthProvider = ({ children }) => {
         const newHeaders = {
           'Content-Type': 'application/json',
           ...options.headers,
-          'Authorization': `Bearer ${mine.token}`
+          'Authorization': `Bearer ${mine.token}`,
+          ...named(mine.pubkey)
         };
 
         response = await fetch(`${API_BASE}${url}`, {
@@ -495,6 +503,12 @@ export const AuthProvider = ({ children }) => {
             throw new Error('Session expired. Please log in again.');
           }
         }
+      }
+
+      if (await isSomebodyElse(response)) {
+        // Nothing was done. This tab holds another person's token, so it is over.
+        clearAuth();
+        throw new Error('Another account is signed in here. Please sign in again.');
       }
 
       return response;
