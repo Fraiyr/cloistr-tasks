@@ -58,6 +58,7 @@ export async function buildExport(pool, userId) {
     board_cards: await rows(`
       SELECT id, column_id, list_id, title, description, priority, due_date::text,
              COALESCE(imported_author_pubkey, author_pubkey) AS author_pubkey,
+             imported_author_pubkey IS NOT NULL AS author_unverified,
              assignee_pubkey, sort_order, created_at
       FROM board_cards WHERE list_id = ANY($1) ORDER BY list_id, sort_order`),
     board_comments: await rows(`

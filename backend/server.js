@@ -157,7 +157,28 @@ app.use(cors());
 app.use(morgan('combined'));
 // A backup can be far bigger than any other request. Only a signed-in person
 // gets the larger limit; the general parser below then skips the parsed body.
-app.use('/api/user/import', authenticateToken, express.json({ limit: '25mb' }));
+// An import can be 25 MB and holds it all in memory, so few run at once: one per
+// person, two in all. The slot is taken before the body is read. It is given
+// back when the import itself ends, not when the page goes away: closing the tab
+// does not stop the work.
+const MAX_IMPORTS = 2;
+const importing = new Set();
+function takeImportSlot(req, res, next) {
+  const who = req.user.id;
+  if (importing.has(who)) {
+    return res.status(429).json({ error: 'Your last import is still running. Try again in a minute.' });
+  }
+  if (importing.size >= MAX_IMPORTS) {
+    return res.status(429).json({ error: 'Tasks is busy with other imports. Try again in a minute.' });
+  }
+  importing.add(who);
+  req.importStarted = false;
+  req.freeImportSlot = () => importing.delete(who);
+  // Refused, cut off or unreadable before the import began.
+  res.on('close', () => { if (!req.importStarted) req.freeImportSlot(); });
+  next();
+}
+app.post('/api/user/import', authenticateToken, takeImportSlot, express.json({ limit: '25mb' }));
 app.use(express.json());
 app.use(metricsMiddleware);
 
@@ -1675,7 +1696,8 @@ function importTooLong(data) {
 
 // Import user data from a JSON export.
 // Additive: creates new lists/templates alongside existing ones.
-app.post('/api/user/import', authenticateToken, async (req, res) => {
+app.post('/api/user/import', async (req, res) => {
+  req.importStarted = true;
   try {
     const userId = req.user.id;
     const data = req.body;
@@ -1881,7 +1903,8 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
           newColumnId, newListId, card.title, card.description,
           card.priority || 3, card.due_date,
           userId, card.assignee_pubkey, card.sort_order,
-          importedPubkey(card.author_pubkey), importedDate(card.created_at),
+          // Set on every imported card, so each one can be marked as imported.
+          importedPubkey(card.author_pubkey) || userId, importedDate(card.created_at),
         ]);
         cardIdMap[card.id] = result.rows[0].id;
         stats.board_cards++;
@@ -1910,16 +1933,16 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
 
       // Import comments, oldest first so a reply finds its parent. A file can
       // claim anything, so the importer is the author and the original writer
-      // is kept as the unverified label shown beside it.
+      // is kept as the unverified label shown beside it. Every comment is marked,
+      // above all those the file gives to the importer: whoever made the file may
+      // have put words in their mouth.
       const commentIdMap = {};
       for (const c of (data.board_comments || [])) {
         const newListId = listIdMap[c.list_id];
         const newCardId = c.card_id == null ? null : cardIdMap[c.card_id];
         if (!newListId || newCardId === undefined || !c.body) continue;
         const writer = importedPubkey(c.author_pubkey);
-        const label = writer && writer !== userId
-          ? `imported, by ${nip19.npubEncode(writer)}${c.author_label ? ` (${c.author_label})` : ''}`
-          : c.author_label;
+        const label = `imported${writer ? `, by ${nip19.npubEncode(writer)}` : ''}${c.author_label ? ` (${c.author_label})` : ''}`;
         const result = await client.query(`
           INSERT INTO card_comments (
             list_id, card_id, parent_comment_id, author_pubkey, author_label, body, created_at
@@ -1928,7 +1951,7 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
           RETURNING id
         `, [
           newListId, newCardId, commentIdMap[c.parent_comment_id] || null, userId,
-          label ? String(label).slice(0, 100) : null, c.body, importedDate(c.created_at),
+          label.slice(0, 100), c.body, importedDate(c.created_at),
         ]);
         commentIdMap[c.id] = result.rows[0].id;
         stats.comments++;
@@ -1945,6 +1968,8 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Error importing data:', error);
     res.status(500).json({ error: 'Failed to import data' });
+  } finally {
+    req.freeImportSlot();
   }
 });
 
@@ -2166,7 +2191,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
       `, [listId]),
       pool.query(`
         SELECT id, column_id, title, description, priority, due_date,
-               author_pubkey, assignee_pubkey, sort_order,
+               author_pubkey, imported_author_pubkey, assignee_pubkey, sort_order,
                external_id, external_source, created_at, updated_at
         FROM board_cards
         WHERE list_id = $1
