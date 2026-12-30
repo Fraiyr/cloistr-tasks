@@ -2,7 +2,7 @@
  * AuthenticatedApp structural tests.
  *
  * AuthenticatedApp is the authenticated shell — it owns list loading, task
- * preview filtering, drag-reorder, theme application, keyboard shortcuts,
+ * preview filtering, drag-reorder, keyboard shortcuts,
  * and modal routing.  These tests verify structural contracts at the source
  * level, matching the project's established pattern.
  *
@@ -76,27 +76,6 @@ describe('identity-scoped refresh on key switch', () => {
   test('calls loadLists and loadUserSettings', () => {
     expect(keyEffect).toContain('loadLists()');
     expect(keyEffect).toContain('loadUserSettings()');
-  });
-});
-
-// ── Theme application ───────────────────────────────────────────────────
-
-describe('theme application', () => {
-  const themeEffect = extractEffect(src, 'data-theme');
-
-  test('sets data-theme attribute on documentElement', () => {
-    expect(themeEffect).toMatch(
-      /document\.documentElement\.setAttribute\(\s*['"]data-theme['"]/,
-    );
-  });
-
-  test('respects prefers-color-scheme for system theme', () => {
-    expect(themeEffect).toMatch(/prefers-color-scheme:\s*dark/);
-  });
-
-  test('system theme listens for media query changes', () => {
-    expect(src).toMatch(/mediaQuery\.addEventListener\(\s*['"]change['"]/);
-    expect(src).toMatch(/mediaQuery\.removeEventListener\(\s*['"]change['"]/);
   });
 });
 

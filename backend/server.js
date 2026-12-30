@@ -840,7 +840,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
     const result = await pool.query(`
       UPDATE task_lists
       SET name               = COALESCE($1, name),
-          description        = COALESCE($2, description),
+          description        = CASE WHEN $14 THEN NULL ELSE COALESCE($2, description) END,
           icon               = COALESCE($3, icon),
           color              = COALESCE($4, color),
           sort_order         = COALESCE($5, sort_order),
@@ -866,6 +866,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
       listId,
       emptyToNull(visibility),
       reset_time !== undefined, // blank clears it: the list follows Settings
+      clears(req.body, 'description'),
     ]);
 
     if (result.rows.length === 0) {
@@ -2388,6 +2389,24 @@ app.delete('/api/boards/:listId/columns/:columnId', authenticateToken, async (re
 
 // ── Board cards (write access for CUD) ──────────────────────────────────
 
+// Emptying a field takes an explicit { clear: ['dueDate'] }. A blank value alone
+// keeps what is stored, as it always has: a page sends blanks for fields that
+// were empty when it loaded, and must not wipe what someone has added since.
+const clears = (body, field) => Array.isArray(body.clear) && body.clear.includes(field);
+
+// Who a card is assigned to is stored as a hex key. People paste npubs: stored as
+// typed, one never matched the person, so the card was missing from their own
+// cards and from the assignee filter.
+function assigneeKey(value) {
+  const key = typeof value === 'string' ? value.trim() : value;
+  if (typeof key !== 'string' || !key.startsWith('npub1')) return { key: emptyToNull(key) };
+  try {
+    return { key: nip19.decode(key).data };
+  } catch {
+    return { error: 'That npub is not valid. Check that it was copied in full.' };
+  }
+}
+
 app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
   try {
     const { listId } = req.params;
@@ -2399,6 +2418,8 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
             assigneePubkey, externalId, externalSource } = req.body;
     if (!columnId) return res.status(400).json({ error: 'columnId is required' });
     if (!title || !title.trim()) return res.status(400).json({ error: 'Card title is required' });
+    const assignee = assigneeKey(assigneePubkey);
+    if (assignee.error) return res.status(400).json({ error: assignee.error });
     const titleErr = fieldTooLong(title, 'title', FIELD_LIMITS.title);
     if (titleErr) return res.status(400).json(titleErr);
 
@@ -2424,7 +2445,7 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
     `, [
       columnId, listId, title.trim(), emptyToNull(description),
       toIntOrNull(priority) || 3, emptyToNull(dueDate),
-      req.user.id, emptyToNull(assigneePubkey),
+      req.user.id, assignee.key,
       sortResult.rows[0].next,
       emptyToNull(externalId), emptyToNull(externalSource),
     ]);
@@ -2493,6 +2514,8 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     if (!hasAccess(access, 'write')) return res.status(403).json({ error: 'Card update requires write access' });
 
     const { title, description, priority, dueDate, assigneePubkey, sortOrder } = req.body;
+    const assignee = assigneeKey(assigneePubkey);
+    if (assignee.error) return res.status(400).json({ error: assignee.error });
 
     if (title !== undefined) {
       const titleErr = fieldTooLong(title, 'title', FIELD_LIMITS.title);
@@ -2502,21 +2525,22 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     const result = await pool.query(`
       UPDATE board_cards
       SET title           = COALESCE($1, title),
-          description     = COALESCE($2, description),
+          description     = CASE WHEN $9  THEN NULL ELSE COALESCE($2, description) END,
           priority        = COALESCE($3, priority),
-          due_date        = COALESCE($4, due_date),
-          assignee_pubkey = COALESCE($5, assignee_pubkey),
+          due_date        = CASE WHEN $10 THEN NULL ELSE COALESCE($4, due_date) END,
+          assignee_pubkey = CASE WHEN $11 THEN NULL ELSE COALESCE($5, assignee_pubkey) END,
           sort_order      = COALESCE($6, sort_order)
       WHERE id = $7 AND list_id = $8
       RETURNING *
     `, [
       title === undefined ? null : String(title).trim(),
-      description === undefined ? null : emptyToNull(description),
+      emptyToNull(description),
       toIntOrNull(priority),
-      dueDate === undefined ? null : emptyToNull(dueDate),
-      assigneePubkey === undefined ? null : emptyToNull(assigneePubkey),
+      emptyToNull(dueDate),
+      assignee.key,
       toIntOrNull(sortOrder),
       cardId, listId,
+      clears(req.body, 'description'), clears(req.body, 'dueDate'), clears(req.body, 'assigneePubkey'),
     ]);
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Card not found' });

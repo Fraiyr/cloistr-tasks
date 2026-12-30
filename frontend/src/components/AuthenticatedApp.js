@@ -31,7 +31,6 @@ function AuthenticatedApp() {
   const [userSettings, setUserSettings] = useState({
     previewTaskCount: 5,
     showCompletedInPreview: true,
-    theme: 'system',
     resetEnabled: true,
     resetTime: '06:00',
     resetDays: 'daily',
@@ -63,27 +62,6 @@ function AuthenticatedApp() {
       console.error('Service worker registration failed:', err);
     });
   }, []);
-
-  useEffect(() => {
-    const theme = userSettings.theme === 'system' 
-      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-      : userSettings.theme;
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [userSettings.theme]);
-
-  useEffect(() => {
-    if (userSettings.theme === 'system') {
-      const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-      const handleChange = () => {
-        document.documentElement.setAttribute('data-theme', 
-          mediaQuery.matches ? 'dark' : 'light'
-        );
-      };
-      
-      mediaQuery.addEventListener('change', handleChange);
-      return () => mediaQuery.removeEventListener('change', handleChange);
-    }
-  }, [userSettings.theme]);
 
   useEscapeKey(() => {
     if (showSettings) setShowSettings(false);
@@ -151,7 +129,6 @@ function AuthenticatedApp() {
           ...prev,
           previewTaskCount: data.preview_task_count || 5,
           showCompletedInPreview: data.show_completed_in_preview !== false,
-          theme: data.theme || 'system',
           resetEnabled: data.reset_enabled !== false,
           resetTime: data.reset_time || '06:00',
           resetTimezone: data.reset_timezone || 'UTC',

@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import renderMarkdown from '../lib/renderMarkdown';
 import { cardUrl, copyText } from '../lib/cardLink';
-import { commentAuthor } from '../lib/pubkeyDisplay';
+import { commentAuthor, parsePubkeyInput } from '../lib/pubkeyDisplay';
 import { useEscapeKey } from '../lib/escapeKey';
 
 // The author's name comes from the key that signed in to post the comment.
@@ -33,6 +33,9 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
   const [editingCommentBody, setEditingCommentBody] = useState('');
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  // The card as last loaded or saved, to tell what has been changed.
+  const stored = useRef({ title, description: description.trim(), priority, dueDate, assigneePubkey });
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [expandedCommentId, setExpandedCommentId] = useState(null);
   const [showManageTags, setShowManageTags] = useState(false);
@@ -87,24 +90,35 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
 
   const handleSave = async () => {
     if (!dirty) return;
+    setSaveError(null);
+    const typed = assigneePubkey.trim();
+    const assignee = parsePubkeyInput(typed) || (typed === card.assignee_pubkey ? typed : null);
+    if (typed && !assignee) {
+      setSaveError('The assignee is not a valid npub or key. Check that it was copied in full.');
+      return;
+    }
+    // Only what was changed here: someone else may have edited the rest since
+    // this card was opened. Emptied fields are named in `clear`.
+    const now = { title: title.trim(), description: description.trim(), priority, dueDate, assigneePubkey: assignee || '' };
+    const changes = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== stored.current[k]));
+    changes.clear = ['description', 'dueDate', 'assigneePubkey'].filter(k => changes[k] === '');
     setSaving(true);
     try {
       const response = await apiCall('/boards/' + listId + '/cards/' + card.id, {
         method: 'PUT',
-        body: JSON.stringify({
-          title: title.trim(),
-          description: description.trim() || null,
-          priority,
-          dueDate: dueDate || null,
-          assigneePubkey: assigneePubkey.trim() || null,
-        }),
+        body: JSON.stringify(changes),
       });
       if (response.ok) {
+        stored.current = now;
+        setAssigneePubkey(now.assigneePubkey);
         setDirty(false);
         onCardUpdated();
+      } else {
+        setSaveError('Your changes were not saved. Try again in a moment.');
       }
     } catch (err) {
       console.error('Error saving card:', err);
+      setSaveError('Your changes were not saved. Try again in a moment.');
     } finally {
       setSaving(false);
     }
@@ -605,6 +619,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
         </div>
 
         {/* Save / Delete actions */}
+        {saveError && <p role="alert" style={{ color: 'var(--danger, #dc2626)' }}>{saveError}</p>}
         {canWrite && (
           <div className="modal-actions">
             {dirty && (
