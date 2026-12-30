@@ -154,6 +154,7 @@ and R60: `design-group-and-sort.md` (approved).
 | R58 | A Space thread or Pages document can link back to a card, and the card lists what links to it. | Same | GAP | NOT BUILT |
 | R59 | Tasks can be added to the phone's home screen and opens full-screen like an app (installable web app). | go-live tracker and phone roadmap: phone is the operator's primary device | FE:install.test.js (branch feat/sort-group-install); installing itself is by hand | PARTIAL: the manifest and icons are live; NOT CHECKED on a phone |
 | R60 | A list's tasks can be grouped and sorted (by priority, due date, label). | go-live tracker: Tasks "lacks groups/search/sort" | FE:listView.test.js; INT:templateReorder.test.js (branch feat/sort-group-install) | built, not deployed |
+| R63 | WHEN a newer version of Tasks is live than the one a tab has open THE SYSTEM SHALL offer "Reload to get the new version", without reloading by itself or losing what is being typed. Found by comparing the tab's own build with `/version.json` when the tab is returned to, at most every few minutes. | PROPOSED by cloistr-tasks at cloistr-orchestrator's request, 2026-12-30: a tab opened before a deploy still sends whole forms and can overwrite a newer edit | GAP | NOT BUILT; not approved |
 
 Not carried as requirements: board-level comments and threaded replies, and
 analytics / reset history, exist only as API routes with no UI and no operator
