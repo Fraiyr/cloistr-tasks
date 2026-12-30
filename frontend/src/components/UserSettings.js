@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import InstallSection from './InstallSection';
 import { useThemeOptional } from '@cloistr/ui';
 import {
   isPushSupported,
@@ -398,6 +399,8 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
             </div>
           </div>
 
+          <InstallSection />
+
           {/* Data Export/Import */}
           <div className="settings-section">
             <h3>Data</h3>
@@ -415,7 +418,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;
-                      a.download = `ritual-forge-export-${new Date().toISOString().split('T')[0]}.json`;
+                      a.download = `cloistr-tasks-export-${new Date().toISOString().split('T')[0]}.json`;
                       a.click();
                       URL.revokeObjectURL(url);
                     } catch (e) {
@@ -439,14 +442,19 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                       try {
                         const text = await file.text();
                         const data = JSON.parse(text);
-                        if (!window.confirm(`Import ${data.lists?.length || 0} lists and ${data.templates?.length || 0} templates? This adds data alongside your existing data.`)) return;
+                        if (!window.confirm(`Import ${data.lists?.length || 0} lists and boards, ${data.templates?.length || 0} tasks and ${data.board_cards?.length || 0} cards? They are added next to what you already have.`)) return;
                         const res = await apiCall('/user/import', {
                           method: 'POST',
                           body: JSON.stringify(data),
                         });
-                        if (res.ok) {
+                        if (res.status === 413) {
+                          alert('That file is too large. The limit is 25 MB.');
+                        } else if (res.ok) {
                           const result = await res.json();
-                          alert(`Imported ${result.stats.lists} lists, ${result.stats.templates} templates, ${result.stats.labels} labels.`);
+                          const s = result.stats;
+                          alert(`Imported ${s.lists} lists and boards, ${s.templates} tasks, ${s.board_cards} cards and ${s.comments} comments.`
+                            + (s.labels_skipped ? `\n\n${s.labels_skipped} labels you already have were left as they are.` : '')
+                            + (s.shares_not_restored ? '\n\nNobody was invited to the imported copies. Share them again if you want to.' : ''));
                           onSettingsUpdate();
                         } else {
                           const err = await res.json().catch(() => ({}));
@@ -463,7 +471,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                   Import Data
                 </button>
               </div>
-              <small>Export downloads all your lists, tasks, boards, and labels as JSON. Import adds data alongside existing data.</small>
+              <small>Export downloads your lists, tasks, boards, comments and labels, including boards shared with you, as one JSON file. Import adds a file's contents next to what you already have.</small>
             </div>
           </div>
 

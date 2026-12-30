@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import renderMarkdown from '../lib/renderMarkdown';
 import { cardUrl, copyText } from '../lib/cardLink';
-import { commentAuthor, parsePubkeyInput } from '../lib/pubkeyDisplay';
+import { commentAuthor, formatPubkey, parsePubkeyInput } from '../lib/pubkeyDisplay';
 import { useEscapeKey } from '../lib/escapeKey';
 
 // The author's name comes from the key that signed in to post the comment.
@@ -91,6 +91,10 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
   const handleSave = async () => {
     if (!dirty) return;
     setSaveError(null);
+    if (!title.trim()) {
+      setSaveError('A card needs a title.');
+      return;
+    }
     const typed = assigneePubkey.trim();
     const assignee = parsePubkeyInput(typed) || (typed === card.assignee_pubkey ? typed : null);
     if (typed && !assignee) {
@@ -350,6 +354,13 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
             {linkCopied === 'copied' ? 'Copied' : linkCopied === 'failed' ? 'Copy failed' : 'Copy link'}
           </button>
         </div>
+        {card.imported_author_pubkey && (
+          <p className="board-card-imported">
+            Imported from a file.
+            {card.imported_author_pubkey !== card.author_pubkey
+              && ` It says ${formatPubkey(card.imported_author_pubkey, 24)} opened this card; that is not verified.`}
+          </p>
+        )}
 
         {/* Fields */}
         <div className="board-card-fields">

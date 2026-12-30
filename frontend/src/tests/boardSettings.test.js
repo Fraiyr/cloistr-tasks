@@ -21,15 +21,14 @@ afterEach(cleanup);
 test('an admin saves without touching visibility, and is not offered it', async () => {
   open({ list_type: 'board', access: 'admin', visibility: 'public' });
   expect(screen.queryByText('Visibility')).toBeNull();
-  const body = await save();
-  expect(body).toMatchObject({ name: 'Plans', list_type: 'board' });
-  expect(body).not.toHaveProperty('visibility');
+  fireEvent.change(screen.getByPlaceholderText('List name'), { target: { value: 'Plans 2' } });
+  expect(await save()).toEqual({ name: 'Plans 2', clear: [] });
 });
 
 test('the owner still sets visibility', async () => {
   open({ list_type: 'board', access: 'owner', visibility: 'public' });
-  expect(screen.queryByText('Visibility')).not.toBeNull();
-  expect((await save()).visibility).toBe('public');
+  fireEvent.change(screen.getByDisplayValue(/^Public/), { target: { value: 'private' } });
+  expect(await save()).toEqual({ visibility: 'private', clear: [] });
 });
 
 test('a board is not offered a list type or a reset; a list is', () => {
@@ -40,6 +39,17 @@ test('a board is not offered a list type or a reset; a list is', () => {
   open({ list_type: 'recurring', access: 'owner' });
   expect(screen.queryByText('List Type')).not.toBeNull();
   expect(screen.queryByText('Reset frequency')).not.toBeNull();
+});
+
+test('only what was changed is sent, and a refresh behind the window keeps what was typed', async () => {
+  const list = { id: 3, name: 'Chores', list_type: 'recurring', access: 'owner', description: 'daily', custom_reset_days: ['monday'], reset_days: 'custom' };
+  sent = [];
+  const apiCall = async (_url, o = {}) => { if (o.method === 'PUT') sent.push(JSON.parse(o.body)); return { ok: true, status: 200, json: async () => [] }; };
+  const ui = (l) => <EditListModal list={l} apiCall={apiCall} user={{ pubkey: 'a'.repeat(64) }} onClose={() => {}} onSave={() => {}} onDelete={() => {}} />;
+  const { rerender } = render(ui(list));
+  fireEvent.click(screen.getByLabelText('Friday'));
+  rerender(ui({ ...list, name: 'Renamed by someone else' }));
+  expect(await save()).toEqual({ custom_reset_days: ['monday', 'friday'], clear: [] });
 });
 
 test('emptying the description says so; leaving it blank does not', async () => {

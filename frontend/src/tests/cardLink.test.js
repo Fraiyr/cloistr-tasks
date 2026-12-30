@@ -84,7 +84,7 @@ describe('deep-link wiring', () => {
   const modal = read('../components/BoardCardModal.js');
 
   test('AuthenticatedApp resolves the card to its board after lists load', () => {
-    expect(app).toContain('loadLists().then(openLinkedCard)');
+    expect(app).toContain('loadLists().then(openFromAddress)');
     expect(app).toContain("apiCall('/cards/' + cardId)");
     expect(app).toContain('initialCardId={linkedCardId}');
   });

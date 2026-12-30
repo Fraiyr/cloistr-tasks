@@ -15,16 +15,16 @@
  * { environment: 'jsdom' } and installing @testing-library/react.
  */
 
-import { formatDueDate, normaliseLabels, parseSubtaskCount, isDeadlinePassed } from '../lib/taskHelpers';
+import { formatDueDate, localToday, normaliseLabels, parseSubtaskCount, isDeadlinePassed } from '../lib/taskHelpers';
 
 // ── formatDueDate ──────────────────────────────────────────────────────────
 
-const todayStr = new Date().toISOString().split('T')[0];
+const todayStr = localToday();
 
 function dateOffset(days) {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split('T')[0];
+  return localToday(d);
 }
 
 describe('formatDueDate', () => {

@@ -1,16 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import LabelChip from './LabelChip';
+import TaskFields from './TaskFields';
 import AddTaskModal from './AddTaskModal';
 import { useEscapeKey } from '../lib/escapeKey';
-
-const REMINDER_OPTIONS = [
-  { value: '', label: 'No reminder' },
-  { value: '15',   label: '15 min before' },
-  { value: '30',   label: '30 min before' },
-  { value: '60',   label: '1 hour before' },
-  { value: '120',  label: '2 hours before' },
-  { value: '1440', label: '1 day before' },
-];
 
 function EditTaskModal({ task, onClose, onSave, onDelete, apiCall }) {
   const [formData, setFormData] = useState({
@@ -25,7 +16,6 @@ function EditTaskModal({ task, onClose, onSave, onDelete, apiCall }) {
   });
   const [labels, setLabels] = useState([]);
   const [selectedLabels, setSelectedLabels] = useState([]);
-  const [showLabelPicker, setShowLabelPicker] = useState(false);
   const [subtasks, setSubtasks] = useState([]);
   const [showAddSubtask, setShowAddSubtask] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -74,19 +64,6 @@ function EditTaskModal({ task, onClose, onSave, onDelete, apiCall }) {
     } catch (e) {
       console.error('Error loading subtasks:', e);
     }
-  };
-
-  const toggleLabel = (label) => {
-    const already = selectedLabels.find((l) => l.id === label.id);
-    if (already) {
-      setSelectedLabels((prev) => prev.filter((l) => l.id !== label.id));
-    } else {
-      setSelectedLabels((prev) => [...prev, label]);
-    }
-  };
-
-  const removeLabel = (label) => {
-    setSelectedLabels((prev) => prev.filter((l) => l.id !== label.id));
   };
 
   const toggleSubtask = async (subtask) => {
@@ -160,133 +137,24 @@ function EditTaskModal({ task, onClose, onSave, onDelete, apiCall }) {
     }
   };
 
-  const update = (field) => (e) => setFormData((prev) => ({ ...prev, [field]: e.target.value }));
+  // Unfold the extra fields when the task already uses one of them.
+  const usesMore = Boolean(task.time_slot || task.estimated_minutes || task.recurring_deadline
+    || task.reminder_offset_minutes != null || (task.labels || []).length);
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" style={showAddSubtask ? { display: 'none' } : undefined} onClick={(e) => e.stopPropagation()}>
         <h3>Edit Task</h3>
 
         <form onSubmit={handleSubmit}>
-          <input
-            type="text"
-            placeholder="Task name"
-            value={formData.name}
-            onChange={update('name')}
-            required
+          <TaskFields
+            formData={formData}
+            setFormData={setFormData}
+            labels={labels}
+            selectedLabels={selectedLabels}
+            setSelectedLabels={setSelectedLabels}
+            moreOpen={usesMore}
           />
-
-          <textarea
-            placeholder="Description"
-            value={formData.description}
-            onChange={update('description')}
-          />
-
-          <div className="form-group">
-            <label>Priority</label>
-            <div className="priority-selector">
-              {['low', 'medium', 'high'].map((level) => (
-                <button
-                  key={level}
-                  type="button"
-                  className={'priority-option ' + (formData.priority === level ? 'selected ' : '') + 'priority-' + level}
-                  onClick={() => setFormData((prev) => ({ ...prev, priority: level }))}
-                >
-                  {level.charAt(0).toUpperCase() + level.slice(1)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="form-row">
-            <input
-              type="text"
-              placeholder="Time (e.g., 8:30, morning)"
-              value={formData.timeSlot}
-              onChange={update('timeSlot')}
-            />
-            <input
-              type="number"
-              placeholder="Minutes"
-              min="1"
-              value={formData.estimatedMinutes}
-              onChange={update('estimatedMinutes')}
-            />
-          </div>
-
-          <div className="form-group">
-            <label>Due Date (optional)</label>
-            <input
-              type="date"
-              value={formData.dueDate}
-              onChange={update('dueDate')}
-            />
-          </div>
-
-          <div className="form-group">
-            <label>Due by (recurring deadline, optional)</label>
-            <input
-              type="time"
-              value={formData.recurringDeadline}
-              onChange={update('recurringDeadline')}
-            />
-            <small style={{ color: 'var(--text-secondary)' }}>
-              Time of day this task should be done by, every day it recurs.
-            </small>
-          </div>
-
-          <div className="form-group">
-            <label>Reminder</label>
-            <select
-              value={formData.reminderOffsetMinutes}
-              onChange={update('reminderOffsetMinutes')}
-              className="task-filter-priority"
-              style={{ width: '100%' }}
-              disabled={!formData.dueDate && !formData.timeSlot}
-            >
-              {REMINDER_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-            {!formData.dueDate && !formData.timeSlot && (
-              <small style={{ color: 'var(--text-secondary)' }}>
-                Set a due date or time slot to enable reminders.
-              </small>
-            )}
-          </div>
-
-          {/* Label selector — only shown for users who have labels */}
-          {labels.length > 0 && (
-            <div className="form-group">
-              <label>Labels</label>
-              <div className="label-chips-row">
-                {selectedLabels.map((l) => (
-                  <LabelChip key={l.id} label={l} onRemove={removeLabel} />
-                ))}
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={() => setShowLabelPicker((v) => !v)}
-                >
-                  {showLabelPicker ? 'Done' : '+ Label'}
-                </button>
-              </div>
-              {showLabelPicker && (
-                <div className="label-picker-dropdown">
-                  {labels.map((l) => (
-                    <button
-                      key={l.id}
-                      type="button"
-                      className={'label-picker-option' + (selectedLabels.find((s) => s.id === l.id) ? ' selected' : '')}
-                      onClick={() => toggleLabel(l)}
-                    >
-                      <LabelChip label={l} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
 
           {/* Sub-tasks section — only for top-level tasks */}
           {!task.parent_template_id && (

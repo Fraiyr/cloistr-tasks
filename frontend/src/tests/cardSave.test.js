@@ -38,6 +38,14 @@ test('a card saved earlier with an npub is corrected on its next save', async ()
   expect(saved[0]).toEqual({ title: 'Launch day', assigneePubkey: THEM, clear: [] });
 });
 
+test('a blank title is refused with a reason', async () => {
+  open();
+  fireEvent.change(screen.getByPlaceholderText('Card title'), { target: { value: ' ' } });
+  save();
+  expect((await screen.findByRole('alert')).textContent).toBe('A card needs a title.');
+  expect(saved).toEqual([]);
+});
+
 test('something that is not a key is refused with a reason', async () => {
   open();
   fireEvent.change(assignee(), { target: { value: 'npub1tooshort' } });
@@ -78,4 +86,17 @@ test('a failed save says so and keeps the changes', async () => {
   expect(screen.getByPlaceholderText('Card title').value).toBe('Launch day');
   expect(screen.getByText('Save Changes')).toBeTruthy();
   expect(onCardUpdated).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['someone else', 'c'.repeat(64), /Imported from a file\. It says npub1.* opened this card; that is not verified\./],
+  ['the importer', 'a'.repeat(64), /^Imported from a file\.$/],
+])('an imported card is marked when its file names %s', (_name, imported_author_pubkey, text) => {
+  open({ author_pubkey: 'a'.repeat(64), imported_author_pubkey });
+  expect(document.querySelector('.board-card-imported').textContent).toMatch(text);
+});
+
+test('a card made in Tasks has no such mark', () => {
+  open({ author_pubkey: THEM, imported_author_pubkey: null });
+  expect(document.querySelector('.board-card-imported')).toBeNull();
 });

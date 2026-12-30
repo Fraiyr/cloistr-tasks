@@ -19,8 +19,17 @@ import {
   createAuthEvent,
   formatPubkey
 } from '../lib/nostr';
+import { clearViews } from '../lib/listView';
 
 const AuthContext = createContext(null);
+
+// The server answered and refused the sign-in. Anything else (a 502 during a
+// deploy, no network) says nothing about it, so the sign-in must be kept.
+const signInRefused = (response) => [400, 401, 403].includes(response.status);
+
+// Background renewals: one a minute while the server is down, then stop. The
+// next request or page load checks the sign-in again.
+const MAX_RENEWAL_RETRIES = 5;
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
@@ -62,10 +71,14 @@ export const AuthProvider = ({ children }) => {
   const [signerAuthPending, setSignerAuthPending] = useState(false);
 
   const refreshTimerRef = useRef(null);
+  const renewalRetriesRef = useRef(0);
   // Stable ref to the current signer so retrySignerAuth (exposed on context)
   // can read it without requiring a dependency that would re-create the callback
   // on every auth state change.
   const activeSignerRef = useRef(activeSigner);
+
+  // The server did not answer the check of a saved sign-in.
+  const [serverUnreachable, setServerUnreachable] = useState(false);
 
   const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -109,6 +122,12 @@ export const AuthProvider = ({ children }) => {
 
   // Refresh token
   const refreshToken = useCallback(async () => {
+    const tryAgainSoon = () => {
+      clearTimeout(refreshTimerRef.current);
+      if (renewalRetriesRef.current >= MAX_RENEWAL_RETRIES) return;
+      renewalRetriesRef.current++;
+      refreshTimerRef.current = setTimeout(() => refreshToken(), 60 * 1000);
+    };
     try {
       const currentToken = localStorage.getItem('access_token');
       if (!currentToken) {
@@ -125,13 +144,15 @@ export const AuthProvider = ({ children }) => {
       });
 
       if (!response.ok) {
-        console.error('Token refresh failed');
-        clearAuth();
+        console.error('Token refresh failed:', response.status);
+        if (signInRefused(response)) clearAuth();
+        else tryAgainSoon();
         return;
       }
 
       const data = await response.json();
 
+      renewalRetriesRef.current = 0;
       localStorage.setItem('access_token', data.access_token);
       localStorage.setItem('token_expiry', data.expires_at);
 
@@ -151,12 +172,13 @@ export const AuthProvider = ({ children }) => {
       console.log('Token refreshed successfully');
     } catch (error) {
       console.error('Token refresh error:', error);
-      clearAuth();
+      tryAgainSoon();
     }
   }, [API_BASE, clearAuth, scheduleTokenRefresh]);
 
   // Validate existing token on load
   const validateToken = useCallback(async () => {
+    setServerUnreachable(false);
     const storedToken = localStorage.getItem('access_token');
     const storedExpiry = localStorage.getItem('token_expiry');
 
@@ -182,6 +204,10 @@ export const AuthProvider = ({ children }) => {
         }
       });
 
+      if (!response.ok && !signInRefused(response)) {
+        setServerUnreachable(true);
+        return false;
+      }
       if (!response.ok) {
         clearAuth();
         return false;
@@ -197,7 +223,7 @@ export const AuthProvider = ({ children }) => {
       return true;
     } catch (error) {
       console.error('Token validation error:', error);
-      clearAuth();
+      setServerUnreachable(true);
       return false;
     }
   }, [API_BASE, clearAuth, scheduleTokenRefresh]);
@@ -377,6 +403,7 @@ export const AuthProvider = ({ children }) => {
 
   // Logout
   const logout = useCallback(() => {
+    clearViews();
     console.log('Logging out');
     clearSharedSession();
     clearAuth();
@@ -615,10 +642,18 @@ export const AuthProvider = ({ children }) => {
     });
   }, [authState.activePubkey, activeSigner, loginWithSigner]);
 
+  const retryConnection = useCallback(async () => {
+    setLoading(true);
+    await validateToken();
+    setLoading(false);
+  }, [validateToken]);
+
   const value = {
     user,
     token,
     loading,
+    serverUnreachable,
+    retryConnection,
     extensionAvailable,
     authError,
     // Signer-resilience state (Parts 1-4)
