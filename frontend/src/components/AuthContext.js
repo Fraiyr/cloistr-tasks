@@ -233,11 +233,10 @@ export const AuthProvider = ({ children }) => {
     const initAuth = async () => {
       setLoading(true);
 
-      // Check for extension
-      const hasExtension = await waitForNostrExtension(2000);
-      setExtensionAvailable(hasExtension);
+      // Not awaited: with no extension (every phone) this takes the full 2 s,
+      // and a saved sign-in does not depend on the answer.
+      waitForNostrExtension(2000).then(setExtensionAvailable);
 
-      // Try to validate existing token
       await validateToken();
 
       setLoading(false);
