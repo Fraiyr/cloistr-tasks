@@ -79,7 +79,31 @@ function AddListModal({ onClose, onSave, apiCall }) {
             value={formData.name}
             onChange={e => setFormData({...formData, name: e.target.value})}
             required
+            autoFocus
           />
+
+          <div className="form-group">
+            <label>List Type</label>
+            <select
+              value={formData.listType}
+              onChange={e => setFormData({...formData, listType: e.target.value})}
+            >
+              <option value="recurring">Recurring Tasks (reset daily)</option>
+              <option value="completion">Completion List (check off once)</option>
+              <option value="board">Board (Kanban columns)</option>
+            </select>
+            <small>
+              {formData.listType === 'board'
+                ? 'A Kanban board with columns and cards, like Trello'
+                : formData.listType === 'completion'
+                  ? 'Completion lists stay checked when done'
+                  : 'Recurring tasks reset daily'}
+            </small>
+          </div>
+
+          <details className="more-options">
+            <summary>More options</summary>
+        <div className="more-options-body">
 
           <textarea
             placeholder="Description"
@@ -103,25 +127,6 @@ function AddListModal({ onClose, onSave, apiCall }) {
                 className="color-picker-square"
               />
             </div>
-          </div>
-
-          <div className="form-group">
-            <label>List Type</label>
-            <select
-              value={formData.listType}
-              onChange={e => setFormData({...formData, listType: e.target.value})}
-            >
-              <option value="recurring">Recurring Tasks (reset daily)</option>
-              <option value="completion">Completion List (check off once)</option>
-              <option value="board">Board (Kanban columns)</option>
-            </select>
-            <small>
-              {formData.listType === 'board'
-                ? 'A Kanban board with columns and cards, like Trello'
-                : formData.listType === 'completion'
-                  ? 'Completion lists stay checked when done'
-                  : 'Recurring tasks reset daily'}
-            </small>
           </div>
 
           {formData.listType === 'recurring' && (
@@ -189,6 +194,8 @@ function AddListModal({ onClose, onSave, apiCall }) {
               )}
             </React.Fragment>
           )}
+          </div>
+      </details>
 
           <div className="modal-actions">
             <button type="button" onClick={onClose} className="btn btn-secondary" disabled={loading}>

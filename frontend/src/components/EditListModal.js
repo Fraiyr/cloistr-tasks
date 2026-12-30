@@ -25,7 +25,6 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
     customResetDays: []
   });
   const [loading, setLoading] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
   useEffect(() => {
@@ -84,30 +83,6 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
       alert('Error updating list');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!window.confirm('Are you sure you want to delete this list? This will permanently delete all tasks and templates in this list.')) {
-      return;
-    }
-
-    setDeleting(true);
-    try {
-      const response = await apiCall('/lists/' + list.id, {
-        method: 'DELETE'
-      });
-      
-      if (response.ok) {
-        onDelete();
-      } else {
-        alert('Failed to delete list');
-      }
-    } catch (error) {
-      console.error('Error deleting list:', error);
-      alert('Error deleting list');
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -280,17 +255,17 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
             {isListOwner(list) && (
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={onDelete}
                 className="btn btn-danger"
-                disabled={loading || deleting}
+                disabled={loading}
               >
-                {deleting ? 'Deleting...' : 'Delete List'}
+                Delete List
               </button>
             )}
-            <button type="button" onClick={onClose} className="btn btn-secondary" disabled={loading || deleting}>
+            <button type="button" onClick={onClose} className="btn btn-secondary" disabled={loading}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={loading || deleting}>
+            <button type="submit" className="btn btn-primary" disabled={loading}>
               {loading ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
