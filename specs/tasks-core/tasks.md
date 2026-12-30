@@ -10,14 +10,11 @@ State on 2026-12-30. An item is ticked when it is on master.
 
 ## Built, waiting to merge (in this order)
 
-- [ ] Import follow-up: batches, limits, no second copy, indexes on links between tables (R47, R47b). MR !145
-- [ ] Card links, the Tasks part, and a card that fits a phone for a writer (R57, R51). MR !137
-- [ ] New version prompt (R63). MR !146
-- [ ] Signing out in another Cloistr app also signs out of Tasks (R3). Branch `fix/sign-out-elsewhere-closes-tasks`; waits for @cloistr/ui 0.58.2
+- [ ] Signing out in another Cloistr app also signs out of Tasks (R3). MR !150; first tried on staging
+- [ ] End-to-end tests in CI, in a real browser, for sharing a board and a list between two accounts (R42, R44). MR !147
 
 ## To do
 
-- [ ] End-to-end tests in CI, in a real browser, for sharing a board and a list between two accounts (R42, R44)
 - [ ] Check live, with the @cloistr/ui upgrade: switching keys (R5), token renewal (R6), how long to stay signed in (R7), browser notifications (R49)
 - [ ] Install on a real Android phone and an iPhone (R59). By hand; cloistr-orchestrator arranges it with the operator
 - [ ] Reload within 2 seconds (R62). Tasks' own part is done; the shared sign-in restore is with cloistr-signer
@@ -25,10 +22,14 @@ State on 2026-12-30. An item is ticked when it is on master.
 
 ## Done
 
-- [x] Settings, start of day, lists that reset by themselves (R15, R46). MR !129 to !131
-- [x] Sharing and new card tags work again (R32, R42, R44). MR !138
-- [x] Swiping on a phone scrolls (R61). MR !139
-- [x] Opening Tasks leaves the shared sign-in alone (R3). MR !140
-- [x] Clearing fields, assigning by npub, admins' board settings, the shared theme (R11, R26, R28, R30, R46). MR !141
-- [x] Faster page load, the Tasks part (R62). MR !142
-- [x] Server not answering, full export and import, simpler forms, list addresses, Undo, sort, group, install (R36, R47a, R53, R54, R59, R60). MR !144
+- [x] Settings, start of day, lists that reset by themselves (R15, R46). (merge !129 4739d36d, !130 7f2de47d, !131 61fe2b62; tests daily-reset, day-start, user-settings)
+- [x] Sharing and new card tags work again (R32, R42, R44). (merge 28fa5347, !138; tests contributorAddNested, sharingAndTags)
+- [x] Swiping on a phone scrolls (R61). (merge 85398144, !139; tests dragDropTouch)
+- [x] Opening Tasks leaves the shared sign-in alone (R3). (merge e86f1fe0, !140; tests sharedSession)
+- [x] Clearing fields, assigning by npub, admins' board settings, the shared theme (R11, R26, R28, R30, R46). (merge ce51a5cc, !141; tests clear-and-assign, boardCardModal, boardSettings, userSettings)
+- [x] Faster page load, the Tasks part (R62). (merge 8df0e93a, !142; tests read-without-writing, signInWithoutWaiting)
+- [x] Server not answering, full export and import, simpler forms, list addresses, Undo, sort, group, install (R36, R47a, R53, R54, R59, R60). (merge ddb1d777, !144; tests serverUnreachable, data-ownership, firstUse, cardLink, listView, install)
+- [x] Import follow-up: batches, limits, no second copy, indexes on links between tables (R47, R47b). (merge e35321aa, !145; tests import-again, import-limits, delete-speed)
+- [x] Card links, the Tasks part, and a card that fits a phone for a writer (R57, R51). (merge c215121e, !137; tests card-links, cardLinks)
+- [x] New version prompt (R63). (merge d91f171c, !146; tests newVersion)
+- [x] A busy server signs nobody out, and a tab only acts as the person it shows (R3, R5, R6). (merge de178cc8, !148 and !149; tests busyServer, onePersonPerTab; seen on production with two throwaway keys)
