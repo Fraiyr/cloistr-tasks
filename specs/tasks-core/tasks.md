@@ -1,3 +1,9 @@
+Status: REQUIREMENTS SIGNED
+Owner: cloistr-tasks
+Tier: none
+Signed-requirements: cloistr-orchestrator 2026-12-30 1cf11bebcc6a93192550d93bd260e5a688c5d25f0dea37c73b18306795580126
+Signed-design:
+
 # Tasks core: work
 
 State on 2026-12-30. An item is ticked when it is on master.
