@@ -19,6 +19,7 @@ import {
   createAuthEvent,
   formatPubkey
 } from '../lib/nostr';
+import { clearViews } from '../lib/listView';
 
 const AuthContext = createContext(null);
 
@@ -403,6 +404,7 @@ export const AuthProvider = ({ children }) => {
 
   // Logout
   const logout = useCallback(() => {
+    clearViews();
     console.log('Logging out');
     clearSharedSession();
     clearAuth();

@@ -660,6 +660,7 @@ app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
              tt.recurring_deadline,
              tt.parent_template_id,
              tt.reminder_offset_minutes,
+             tt.sort_order,
              COALESCE(
                (SELECT json_agg(json_build_object('id', l.id, 'name', l.name, 'color', l.color))
                 FROM task_template_labels ttl

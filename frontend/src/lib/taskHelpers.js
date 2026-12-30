@@ -5,14 +5,17 @@
  * so they can be imported and tested without a browser environment.
  */
 
+/** Today on the viewer's own clock, as YYYY-MM-DD. In UTC, tasks due today read "Overdue" on a US evening. */
+export function localToday(now = new Date()) {
+  const two = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
 /**
  * Format a raw due-date string (YYYY-MM-DD or an ISO timestamp) into a
  * human-readable label object, or return null when no date is given.
  *
- * The comparison is always relative to the viewer's local date (via
- * Date().toISOString() which normalises to UTC midnight, giving consistent
- * "today" across timezones for date-only values stored in Postgres DATE
- * columns).
+ * The comparison is relative to the viewer's local date.
  *
  * @param {string|null|undefined} rawDate
  * @returns {{ label: string, overdue: boolean, soon: boolean }|null}
@@ -21,7 +24,7 @@ export function formatDueDate(rawDate) {
   if (!rawDate) return null;
   // Postgres DATE columns are serialised as ISO timestamps; strip the time part.
   const dateStr = rawDate.split('T')[0];
-  const today = new Date().toISOString().split('T')[0];
+  const today = localToday();
   if (dateStr === today) return { label: 'Due today', overdue: false, soon: true };
   if (dateStr < today)  return { label: 'Overdue',   overdue: true,  soon: false };
   const daysAhead = (new Date(dateStr) - new Date(today)) / 86400000;

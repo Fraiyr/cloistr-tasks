@@ -6,6 +6,8 @@ import EditListModal from './EditListModal';
 import DragDropList from './DragDropList';
 import { canAdminList, canWriteList } from '../lib/accessHelpers';
 import { useEscapeKey } from '../lib/escapeKey';
+import { localToday } from '../lib/taskHelpers';
+import { SORTS, GROUPS, sortTasks, groupTasks, whyNoDragging, loadView, saveView } from '../lib/listView';
 
 function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete, initialTemplateId }) {
   const [tasks, setTasks] = useState([]);
@@ -18,6 +20,7 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
   const [filterPriority, setFilterPriority] = useState('all');
   const [filterLabelId, setFilterLabelId] = useState('');
   const [availableLabels, setAvailableLabels] = useState([]);
+  const [view, setView] = useState(() => loadView(list.id));
   // A task clicked on the dashboard opens once the list has loaded.
   const pendingTemplateId = useRef(initialTemplateId);
 
@@ -83,8 +86,14 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
     }
   };
 
+  const changeView = (change) => {
+    const next = { ...view, ...change };
+    setView(next);
+    saveView(list.id, next);
+  };
+
   const reorderTasks = async (newTaskOrder) => {
-    setTasks(newTaskOrder);
+    setTasks(newTaskOrder.map((task, i) => ({ ...task, sort_order: i + 1 })));
 
     try {
       const response = await apiCall('/lists/' + list.id + '/templates/reorder', {
@@ -155,7 +164,7 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
   // Apply text, priority, and label filters.  Filtering is client-side: we
   // always fetch the full list from the server and narrow it here so the user
   // can clear the filter and get everything back without a round-trip.
-  const today = new Date().toISOString().split('T')[0];
+  const today = localToday();
   const filteredTasks = tasks.filter(task => {
     if (filterPriority === 'overdue') {
       const dd = task.due_date ? task.due_date.split('T')[0] : null;
@@ -176,7 +185,10 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
     }
     return true;
   });
+  const sections = groupTasks(sortTasks(filteredTasks, view.sort), view.group, today);
   const isFiltering = filterText !== '' || filterPriority !== 'all' || filterLabelId !== '';
+
+  const noDragging = whyNoDragging({ canWrite, isFiltering, ...view });
 
   // One dialog at a time: the list steps aside while a form is open over it.
   const covered = showAddTask || selectedTask || showEditList;
@@ -259,6 +271,19 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
               ))}
             </select>
           )}
+          <label className="task-view-choice">
+            Sort
+            <select className="task-filter-priority" aria-label="Sort" value={view.sort} onChange={e => changeView({ sort: e.target.value })}>
+              {SORTS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+            </select>
+          </label>
+          <label className="task-view-choice">
+            Group
+            <select className="task-filter-priority" aria-label="Group" value={view.group} onChange={e => changeView({ group: e.target.value })}>
+              {GROUPS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+            </select>
+          </label>
+          {noDragging && tasks.length > 1 && <p className="task-drag-hint" role="status">{noDragging}</p>}
         </div>
 
         <div className="tasks-container">
@@ -274,20 +299,25 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
               </button>
             </div>
           ) : (
-            <DragDropList
-              items={filteredTasks}
-              onReorder={reorderTasks}
-              disabled={isFiltering || !canWrite}
-              itemKey="id"
-              renderItem={(task) => (
-                <TaskItem
-                  task={task}
-                  onToggle={canWrite ? toggleTask : undefined}
-                  onEdit={canWrite ? setSelectedTask : undefined}
-                  readOnly={!canWrite}
+            sections.map(section => (
+              <section key={section.key}>
+                {section.title && <h3 className="task-group-title">{section.title} <span>{section.tasks.length}</span></h3>}
+                <DragDropList
+                  items={section.tasks}
+                  onReorder={reorderTasks}
+                  disabled={!!noDragging}
+                  itemKey="id"
+                  renderItem={(task) => (
+                    <TaskItem
+                      task={task}
+                      onToggle={canWrite ? toggleTask : undefined}
+                      onEdit={canWrite ? setSelectedTask : undefined}
+                      readOnly={!canWrite}
+                    />
+                  )}
                 />
-              )}
-            />
+              </section>
+            ))
           )}
         </div>
 

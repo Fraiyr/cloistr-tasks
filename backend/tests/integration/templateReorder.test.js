@@ -87,6 +87,10 @@ describe('PUT /api/lists/:listId/templates/reorder', () => {
     expect(res.status).toBe(200);
     expect(res.body.map(t => t.id)).toEqual([t3.id, t1.id, t2.id]);
     expect(res.body.map(t => t.sort_order)).toEqual([1, 2, 3]);
+
+    // The open list sorts by this ("My order"), so it has to be sent.
+    const tasks = await request.get(`/api/lists/${list.id}/tasks`).set('Authorization', authHeader(OWNER_PUBKEY));
+    expect(tasks.body.map(t => [t.template_id, t.sort_order])).toEqual([[t3.id, 1], [t1.id, 2], [t2.id, 3]]);
   });
 
   test('reorder with invalid (non-existent) template IDs fails with 400', async () => {

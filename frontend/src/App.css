@@ -1118,8 +1118,7 @@ body {
 }
 
 .task-search {
-  flex: 1;
-  min-width: 140px;
+  flex: 1 0 100%;
   padding: 0.45rem 0.75rem;
   border: 1.5px solid var(--border);
   border-radius: 8px;
@@ -1148,6 +1147,41 @@ body {
 .task-filter-priority:focus {
   outline: none;
   border-color: var(--primary);
+}
+
+.task-view-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.task-drag-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.modal .task-group-title {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.tasks-container > section:first-child > .task-group-title {
+  margin-top: 0;
+}
+
+.task-group-title span {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 500px) {
+  .task-filters select {
+    min-height: 44px;
+  }
 }
 
 /* ── Labels ───────────────────────────────────────────────────────────────── */
