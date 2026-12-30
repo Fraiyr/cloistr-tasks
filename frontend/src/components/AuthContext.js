@@ -7,6 +7,8 @@ import {
   withSignerRetry,
   saveSharedSession,
   clearSharedSession,
+  getSharedSession,
+  getActivePubkeyCookie,
   renewSession,
 } from '@cloistr/ui';
 import {
@@ -17,12 +19,12 @@ import {
   createAuthEvent,
   formatPubkey
 } from '../lib/nostr';
+import { clearViews } from '../lib/listView';
 
 const AuthContext = createContext(null);
 
 // The server answered and refused the sign-in. Anything else (a 502 during a
-// deploy, no network) says nothing about it, so the sign-in must be kept:
-// clearAuth() also ends the session shared with every other Cloistr app.
+// deploy, no network) says nothing about it, so the sign-in must be kept.
 const signInRefused = (response) => [400, 401, 403].includes(response.status);
 
 // Background renewals: one a minute while the server is down, then stop. The
@@ -80,7 +82,9 @@ export const AuthProvider = ({ children }) => {
 
   const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
-  // Clear all auth state
+  // Forget Tasks' own sign-in. The session shared with every other Cloistr app
+  // is not touched: Tasks having no token, or an expired one, is not a sign-out.
+  // Only logout() ends that one.
   const clearAuth = useCallback(() => {
     if (refreshTimerRef.current) {
       clearTimeout(refreshTimerRef.current);
@@ -93,8 +97,6 @@ export const AuthProvider = ({ children }) => {
     setToken(null);
     setTokenExpiry(null);
     setAuthError(null);
-    // Clear shared session for cross-subdomain SSO
-    clearSharedSession();
   }, []);
 
   // Schedule token refresh
@@ -159,8 +161,13 @@ export const AuthProvider = ({ children }) => {
 
       scheduleTokenRefresh(data.expires_at);
 
-      // Auto-renew SSO cookies on token refresh
-      renewSession();
+      // Extend the shared session along with the token, but only this person's:
+      // another tab may have signed out, or in as someone else. The active key
+      // counts too, since a person can switch between their own keys.
+      const mine = localStorage.getItem('user_pubkey');
+      if (mine && [getSharedSession()?.pubkey, getActivePubkeyCookie()].includes(mine)) {
+        renewSession();
+      }
 
       console.log('Token refreshed successfully');
     } catch (error) {
@@ -226,11 +233,10 @@ export const AuthProvider = ({ children }) => {
     const initAuth = async () => {
       setLoading(true);
 
-      // Check for extension
-      const hasExtension = await waitForNostrExtension(2000);
-      setExtensionAvailable(hasExtension);
+      // Not awaited: with no extension (every phone) this takes the full 2 s,
+      // and a saved sign-in does not depend on the answer.
+      waitForNostrExtension(2000).then(setExtensionAvailable);
 
-      // Try to validate existing token
       await validateToken();
 
       setLoading(false);
@@ -379,10 +385,10 @@ export const AuthProvider = ({ children }) => {
 
       scheduleTokenRefresh(authResult.expires_at);
 
-      saveSharedSession({
-        method: 'nip07',
-        pubkey: authResult.user.pubkey,
-      });
+      // The shared session is not written here. SharedAuthProvider saved it when
+      // the signer connected, with the right method; this also runs for a
+      // restored session, where writing 'nip07' turned a password sign-in into
+      // an extension one for every other app.
 
       console.log('LoginModal signer login successful for:', formatPubkey(authResult.user.pubkey));
       return authResult;
@@ -397,7 +403,9 @@ export const AuthProvider = ({ children }) => {
 
   // Logout
   const logout = useCallback(() => {
+    clearViews();
     console.log('Logging out');
+    clearSharedSession();
     clearAuth();
   }, [clearAuth]);
 

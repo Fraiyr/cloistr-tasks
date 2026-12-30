@@ -10,6 +10,7 @@ import webpush from 'web-push';
 
 import { initializeDatabase, createPool, createAppPool } from './database/init.js';
 import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
+import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
 import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js';
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
@@ -158,7 +159,26 @@ app.use(cors());
 app.use(morgan('combined'));
 // A backup can be far bigger than any other request. Only a signed-in person
 // gets the larger limit; the general parser below then skips the parsed body.
-app.use('/api/user/import', authenticateToken, express.json({ limit: '25mb' }));
+// An import holds the whole file in memory, up to 25 MB, so only one runs at a
+// time. The slot is taken before the body is read. It is given back when the
+// import itself ends, not when the page goes away: closing the tab does not stop
+// the work.
+let importingFor = null;
+function takeImportSlot(req, res, next) {
+  if (importingFor) {
+    return res.status(429).json({ error: importingFor === req.user.id
+      ? 'Your last import is still running. Try again in a minute.'
+      : 'Tasks is busy with another import. Try again in a minute.' });
+  }
+  importingFor = req.user.id;
+  let held = true;
+  req.importStarted = false;
+  req.freeImportSlot = () => { if (held) importingFor = null; held = false; };
+  // Refused, cut off or unreadable before the import began.
+  res.on('close', () => { if (!req.importStarted) req.freeImportSlot(); });
+  next();
+}
+app.post('/api/user/import', authenticateToken, takeImportSlot, express.json({ limit: '25mb', verify: refuseTooManyEntries }));
 // A signed request (NIP-98) is checked against the exact bytes it was sent with.
 app.use(express.json({
   verify: (req, _res, buf) => { if (/^Nostr\s/.test(req.get('authorization') || '')) req.rawBody = buf; },
@@ -166,9 +186,22 @@ app.use(express.json({
 app.use(metricsMiddleware);
 
 // User sync/creation function for Nostr users
-async function syncUser(userInfo) {
+//
+// Page loads call this too, and a write there makes the person wait for the
+// database to save it. So outside sign-in (always = true) it only reads, unless
+// the user or their settings are missing or last_login is over an hour old.
+async function syncUser(userInfo, { always = false } = {}) {
   try {
     const pubkey = userInfo.pubkey || userInfo.id;
+
+    if (!always) {
+      const seen = await pool.query(`
+        SELECT 1 FROM users u JOIN user_settings us ON us.user_id = u.id
+        WHERE u.id = $1 AND u.last_login > NOW() - INTERVAL '1 hour'
+      `, [pubkey]);
+      if (seen.rows.length > 0) return true;
+    }
+
     console.log('Syncing Nostr user:', pubkey);
 
     // Upsert user using pubkey as primary identifier
@@ -389,7 +422,7 @@ app.post('/api/auth/verify', async (req, res) => {
       id: signedEvent.pubkey
     };
 
-    const synced = await syncUser(userInfo);
+    const synced = await syncUser(userInfo, { always: true });
     if (!synced) {
       return res.status(500).json({ error: 'Failed to sync user data' });
     }
@@ -664,6 +697,7 @@ app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
              tt.recurring_deadline,
              tt.parent_template_id,
              tt.reminder_offset_minutes,
+             tt.sort_order,
              COALESCE(
                (SELECT json_agg(json_build_object('id', l.id, 'name', l.name, 'color', l.color))
                 FROM task_template_labels ttl
@@ -837,7 +871,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
     const result = await pool.query(`
       UPDATE task_lists
       SET name               = COALESCE($1, name),
-          description        = COALESCE($2, description),
+          description        = CASE WHEN $14 THEN NULL ELSE COALESCE($2, description) END,
           icon               = COALESCE($3, icon),
           color              = COALESCE($4, color),
           sort_order         = COALESCE($5, sort_order),
@@ -863,6 +897,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
       listId,
       emptyToNull(visibility),
       reset_time !== undefined, // blank clears it: the list follows Settings
+      clears(req.body, 'description'),
     ]);
 
     if (result.rows.length === 0) {
@@ -1636,9 +1671,6 @@ app.get('/api/user/export', authenticateToken, async (req, res) => {
 });
 
 // Values from an import file: a bad date or key is dropped, not an error.
-const importedDate = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : null);
-const importedPubkey = (v) => (/^[0-9a-f]{64}$/.test(v) ? v : null);
-
 // The same limits the forms have, for each text field in an import file.
 const IMPORT_TEXT_LIMITS = {
   lists: { name: 'name', description: 'long_text' },
@@ -1664,7 +1696,8 @@ function importTooLong(data) {
 
 // Import user data from a JSON export.
 // Additive: creates new lists/templates alongside existing ones.
-app.post('/api/user/import', authenticateToken, async (req, res) => {
+app.post('/api/user/import', async (req, res) => {
+  req.importStarted = true;
   try {
     const userId = req.user.id;
     const data = req.body;
@@ -1675,265 +1708,18 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
     const tooLong = importTooLong(data);
     if (tooLong) return res.status(400).json(tooLong);
 
-    const client = await pool.connect();
-    const stats = {
-      lists: 0, templates: 0, labels: 0, labels_skipped: 0, board_columns: 0, board_cards: 0, comments: 0,
-      // Importing never invites anyone: the person shares again if they want to.
-      shares_not_restored: (data.shares || []).length,
-    };
+    // A page that lost our answer invites another try. Unless the person says
+    // they want a second copy, a file whose lists are still here is not added again.
+    const hash = fileHash(data);
+    const earlier = req.query.again === '1' ? null : await earlierImport(pool, userId, hash);
+    if (earlier) {
+      return res.status(409).json({ error: 'You already imported this file, and its lists are still here.', imported_at: earlier });
+    }
 
+    const client = await pool.connect();
     try {
       await client.query('BEGIN');
-
-      // Map old IDs to new IDs for FK resolution.
-      const listIdMap = {};
-      const templateIdMap = {};
-      const labelIdMap = {};
-      const columnIdMap = {};
-      const cardIdMap = {};
-      const tagIdMap = {};
-
-      // Import labels first (templates reference them).
-      // A label the person already has is used as it is, colour included.
-      for (const label of (data.labels || [])) {
-        const added = await client.query(
-          `INSERT INTO labels (user_id, name, color)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (user_id, name) DO NOTHING
-           RETURNING id`,
-          [userId, label.name, label.color],
-        );
-        if (added.rows.length) {
-          labelIdMap[label.id] = added.rows[0].id;
-          stats.labels++;
-        } else {
-          const existing = await client.query(
-            'SELECT id FROM labels WHERE user_id = $1 AND name = $2', [userId, label.name]);
-          labelIdMap[label.id] = existing.rows[0].id;
-          stats.labels_skipped++;
-        }
-      }
-
-      // Import lists.
-      const maxSort = await client.query(
-        'SELECT COALESCE(MAX(sort_order), 0) AS max FROM task_lists WHERE user_id = $1',
-        [userId],
-      );
-      let sortOffset = maxSort.rows[0].max;
-
-      for (const list of (data.lists || [])) {
-        sortOffset++;
-        const result = await client.query(`
-          INSERT INTO task_lists (
-            name, description, icon, color, user_id, sort_order, list_type,
-            reset_enabled, reset_time, reset_days, custom_reset_days
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-          RETURNING id
-        `, [
-          list.name, list.description, list.icon || '📋', list.color || '#3b82f6',
-          userId, sortOffset, list.list_type || 'recurring',
-          list.reset_enabled !== false, list.reset_time || null,
-          list.reset_days || 'daily',
-          Array.isArray(list.custom_reset_days) ? list.custom_reset_days : [],
-        ]);
-        listIdMap[list.id] = result.rows[0].id;
-        stats.lists++;
-
-        // Seed default board columns if the import doesn't include them.
-        if ((list.list_type || 'recurring') === 'board') {
-          const importedColumns = (data.board_columns || []).filter(c => c.list_id === list.id);
-          if (importedColumns.length === 0) {
-            const defaults = ['To Do', 'In Progress', 'Done'];
-            for (let i = 0; i < defaults.length; i++) {
-              const colRes = await client.query(
-                'INSERT INTO board_columns (list_id, name, sort_order, is_done) VALUES ($1, $2, $3, $4) RETURNING id',
-                [listIdMap[list.id], defaults[i], i + 1, isDoneColumnName(defaults[i])],
-              );
-              columnIdMap[`default-${list.id}-${i}`] = colRes.rows[0].id;
-            }
-          }
-        }
-      }
-
-      // Import board columns.
-      for (const col of (data.board_columns || [])) {
-        const newListId = listIdMap[col.list_id];
-        if (!newListId) continue;
-        const result = await client.query(
-          'INSERT INTO board_columns (list_id, name, color, sort_order, collapsed, is_done) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-          [newListId, col.name, col.color, col.sort_order, col.collapsed || false,
-           typeof col.is_done === 'boolean' ? col.is_done : isDoneColumnName(col.name)],
-        );
-        columnIdMap[col.id] = result.rows[0].id;
-        stats.board_columns++;
-      }
-
-      // Import board tags.
-      for (const tag of (data.board_tags || [])) {
-        const newListId = listIdMap[tag.list_id];
-        if (!newListId) continue;
-        const result = await client.query(
-          `INSERT INTO board_tags (list_id, name, color) VALUES ($1, $2, $3)
-           ON CONFLICT (list_id, name) DO UPDATE SET color = EXCLUDED.color
-           RETURNING id`,
-          [newListId, tag.name, tag.color],
-        );
-        tagIdMap[tag.id] = result.rows[0].id;
-      }
-
-      // Import templates (parent templates first, then children).
-      const topLevel = (data.templates || []).filter(t => !t.parent_template_id);
-      const children = (data.templates || []).filter(t => t.parent_template_id);
-
-      for (const t of topLevel) {
-        const newListId = listIdMap[t.list_id];
-        if (!newListId) continue;
-        const result = await client.query(`
-          INSERT INTO task_templates (
-            list_id, name, description, time_slot, estimated_minutes,
-            sort_order, priority, due_date, recurring_deadline,
-            reminder_offset_minutes
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-          RETURNING id
-        `, [
-          newListId, t.name, t.description, t.time_slot, t.estimated_minutes,
-          t.sort_order, t.priority || 'medium', t.due_date, t.recurring_deadline,
-          t.reminder_offset_minutes,
-        ]);
-        templateIdMap[t.id] = result.rows[0].id;
-        stats.templates++;
-      }
-
-      for (const t of children) {
-        const newListId = listIdMap[t.list_id];
-        const newParentId = templateIdMap[t.parent_template_id];
-        if (!newListId || !newParentId) continue;
-        const result = await client.query(`
-          INSERT INTO task_templates (
-            list_id, name, description, time_slot, estimated_minutes,
-            sort_order, priority, due_date, recurring_deadline,
-            parent_template_id, reminder_offset_minutes
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-          RETURNING id
-        `, [
-          newListId, t.name, t.description, t.time_slot, t.estimated_minutes,
-          t.sort_order, t.priority || 'medium', t.due_date, t.recurring_deadline,
-          newParentId, t.reminder_offset_minutes,
-        ]);
-        templateIdMap[t.id] = result.rows[0].id;
-        stats.templates++;
-      }
-
-      // Re-link template → label associations.
-      for (const tl of (data.template_labels || [])) {
-        const newTemplateId = templateIdMap[tl.template_id];
-        const newLabelId = labelIdMap[tl.label_id];
-        if (!newTemplateId || !newLabelId) continue;
-        await client.query(
-          'INSERT INTO task_template_labels (template_id, label_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [newTemplateId, newLabelId],
-        );
-      }
-
-      // Task history. Without it, finished tasks in a completion list come back.
-      // Dates after today are skipped: they would hold the list on a future day.
-      const history = (data.task_history || []).filter(h => templateIdMap[h.template_id]
-        && importedDate(h.reset_date) && String(h.reset_date).slice(0, 10) <= new Date().toISOString().slice(0, 10));
-      await client.query(`
-        INSERT INTO tasks (template_id, list_id, reset_date, completed_at)
-        SELECT h.template_id, tt.list_id, h.day, h.done
-        FROM unnest($1::int[], $2::date[], $3::timestamp[]) AS h(template_id, day, done)
-        JOIN task_templates tt ON tt.id = h.template_id
-        ON CONFLICT (template_id, reset_date) DO NOTHING
-      `, [
-        history.map(h => templateIdMap[h.template_id]),
-        history.map(h => String(h.reset_date).slice(0, 10)),
-        history.map(h => importedDate(h.completed_at)),
-      ]);
-
-      // Import board cards.
-      for (const card of (data.board_cards || [])) {
-        const newListId = listIdMap[card.list_id];
-        const newColumnId = columnIdMap[card.column_id];
-        if (!newListId || !newColumnId) continue;
-        const result = await client.query(`
-          INSERT INTO board_cards (
-            column_id, list_id, title, description, priority, due_date,
-            author_pubkey, assignee_pubkey, sort_order, imported_author_pubkey, created_at
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamp, NOW()))
-          RETURNING id
-        `, [
-          newColumnId, newListId, card.title, card.description,
-          card.priority || 3, card.due_date,
-          userId, card.assignee_pubkey, card.sort_order,
-          importedPubkey(card.author_pubkey), importedDate(card.created_at),
-        ]);
-        cardIdMap[card.id] = result.rows[0].id;
-        stats.board_cards++;
-      }
-
-      // Links, checked as if typed in: a file must not smuggle in an unsafe one.
-      for (const link of (data.board_card_links || [])) {
-        const newCardId = cardIdMap[link.card_id];
-        const url = cleanLinkUrl(link.url);
-        if (!newCardId || !url) continue;
-        await client.query(`
-          INSERT INTO card_links (card_id, url, title, added_by) VALUES ($1, $2, $3, $4)
-          ON CONFLICT (card_id, url) DO NOTHING
-        `, [newCardId, url, cleanLinkTitle(link.title)?.slice(0, LINK_TITLE_MAX) ?? null, userId]);
-      }
-
-      // Re-link card → tag associations.
-      for (const ct of (data.board_card_tags || [])) {
-        const newCardId = cardIdMap[ct.card_id];
-        const newTagId = tagIdMap[ct.tag_id];
-        if (!newCardId || !newTagId) continue;
-        await client.query(
-          'INSERT INTO board_card_tags (card_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [newCardId, newTagId],
-        );
-      }
-
-      // Import checklists.
-      for (const item of (data.board_checklists || [])) {
-        const newCardId = cardIdMap[item.card_id];
-        if (!newCardId) continue;
-        await client.query(
-          'INSERT INTO card_checklist_items (card_id, text, done, sort_order) VALUES ($1, $2, $3, $4)',
-          [newCardId, item.text, item.done || false, item.sort_order],
-        );
-      }
-
-      // Import comments, oldest first so a reply finds its parent. A file can
-      // claim anything, so the importer is the author and the original writer
-      // is kept as the unverified label shown beside it.
-      const commentIdMap = {};
-      for (const c of (data.board_comments || [])) {
-        const newListId = listIdMap[c.list_id];
-        const newCardId = c.card_id == null ? null : cardIdMap[c.card_id];
-        if (!newListId || newCardId === undefined || !c.body) continue;
-        const writer = importedPubkey(c.author_pubkey);
-        const label = writer && writer !== userId
-          ? `imported, by ${nip19.npubEncode(writer)}${c.author_label ? ` (${c.author_label})` : ''}`
-          : c.author_label;
-        const result = await client.query(`
-          INSERT INTO card_comments (
-            list_id, card_id, parent_comment_id, author_pubkey, author_label, body, created_at
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::timestamp, NOW()))
-          RETURNING id
-        `, [
-          newListId, newCardId, commentIdMap[c.parent_comment_id] || null, userId,
-          label ? String(label).slice(0, 100) : null, c.body, importedDate(c.created_at),
-        ]);
-        commentIdMap[c.id] = result.rows[0].id;
-        stats.comments++;
-      }
-
+      const stats = await importData(client, userId, data, hash);
       await client.query('COMMIT');
       res.json({ message: 'Import completed', stats });
     } catch (err) {
@@ -1945,6 +1731,8 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Error importing data:', error);
     res.status(500).json({ error: 'Failed to import data' });
+  } finally {
+    req.freeImportSlot();
   }
 });
 
@@ -2166,7 +1954,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
       `, [listId]),
       pool.query(`
         SELECT id, column_id, title, description, priority, due_date,
-               author_pubkey, assignee_pubkey, sort_order,
+               author_pubkey, imported_author_pubkey, assignee_pubkey, sort_order,
                external_id, external_source, created_at, updated_at
         FROM board_cards
         WHERE list_id = $1
@@ -2462,6 +2250,24 @@ app.delete('/api/boards/:listId/columns/:columnId', authenticateToken, async (re
 
 // ── Board cards (write access for CUD) ──────────────────────────────────
 
+// Emptying a field takes an explicit { clear: ['dueDate'] }. A blank value alone
+// keeps what is stored, as it always has: a page sends blanks for fields that
+// were empty when it loaded, and must not wipe what someone has added since.
+const clears = (body, field) => Array.isArray(body.clear) && body.clear.includes(field);
+
+// Who a card is assigned to is stored as a hex key. People paste npubs: stored as
+// typed, one never matched the person, so the card was missing from their own
+// cards and from the assignee filter.
+function assigneeKey(value) {
+  const key = typeof value === 'string' ? value.trim() : value;
+  if (typeof key !== 'string' || !key.startsWith('npub1')) return { key: emptyToNull(key) };
+  try {
+    return { key: nip19.decode(key).data };
+  } catch {
+    return { error: 'That npub is not valid. Check that it was copied in full.' };
+  }
+}
+
 app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
   try {
     const { listId } = req.params;
@@ -2473,6 +2279,8 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
             assigneePubkey, externalId, externalSource } = req.body;
     if (!columnId) return res.status(400).json({ error: 'columnId is required' });
     if (!title || !title.trim()) return res.status(400).json({ error: 'Card title is required' });
+    const assignee = assigneeKey(assigneePubkey);
+    if (assignee.error) return res.status(400).json({ error: assignee.error });
     const titleErr = fieldTooLong(title, 'title', FIELD_LIMITS.title);
     if (titleErr) return res.status(400).json(titleErr);
 
@@ -2498,7 +2306,7 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
     `, [
       columnId, listId, title.trim(), emptyToNull(description),
       toIntOrNull(priority) || 3, emptyToNull(dueDate),
-      req.user.id, emptyToNull(assigneePubkey),
+      req.user.id, assignee.key,
       sortResult.rows[0].next,
       emptyToNull(externalId), emptyToNull(externalSource),
     ]);
@@ -2567,8 +2375,11 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     if (!hasAccess(access, 'write')) return res.status(403).json({ error: 'Card update requires write access' });
 
     const { title, description, priority, dueDate, assigneePubkey, sortOrder } = req.body;
+    const assignee = assigneeKey(assigneePubkey);
+    if (assignee.error) return res.status(400).json({ error: assignee.error });
 
     if (title !== undefined) {
+      if (!String(title ?? '').trim()) return res.status(400).json({ error: 'Card title is required' });
       const titleErr = fieldTooLong(title, 'title', FIELD_LIMITS.title);
       if (titleErr) return res.status(400).json(titleErr);
     }
@@ -2576,21 +2387,22 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     const result = await pool.query(`
       UPDATE board_cards
       SET title           = COALESCE($1, title),
-          description     = COALESCE($2, description),
+          description     = CASE WHEN $9  THEN NULL ELSE COALESCE($2, description) END,
           priority        = COALESCE($3, priority),
-          due_date        = COALESCE($4, due_date),
-          assignee_pubkey = COALESCE($5, assignee_pubkey),
+          due_date        = CASE WHEN $10 THEN NULL ELSE COALESCE($4, due_date) END,
+          assignee_pubkey = CASE WHEN $11 THEN NULL ELSE COALESCE($5, assignee_pubkey) END,
           sort_order      = COALESCE($6, sort_order)
       WHERE id = $7 AND list_id = $8
       RETURNING *
     `, [
       title === undefined ? null : String(title).trim(),
-      description === undefined ? null : emptyToNull(description),
+      emptyToNull(description),
       toIntOrNull(priority),
-      dueDate === undefined ? null : emptyToNull(dueDate),
-      assigneePubkey === undefined ? null : emptyToNull(assigneePubkey),
+      emptyToNull(dueDate),
+      assignee.key,
       toIntOrNull(sortOrder),
       cardId, listId,
+      clears(req.body, 'description'), clears(req.body, 'dueDate'), clears(req.body, 'assigneePubkey'),
     ]);
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Card not found' });
@@ -3333,6 +3145,9 @@ app.use((error, req, res, next) => {
   // the per-field checks for any bounded column the migration did not widen.
   if (error.code === '22001') {
     return res.status(400).json({ error: 'A value was too long for its column' });
+  }
+  if (error.type === 'import.too.many') {
+    return res.status(400).json({ error: 'That file has too many entries to import at once. The limit is 100,000 tasks, cards, comments and other rows together. Nothing was added.' });
   }
   if (error.type === 'entity.too.large') {
     return res.status(413).json({ error: 'That is too large to send' });

@@ -33,6 +33,7 @@ vi.mock('../lib/push', () => ({
   getActiveSubscription: async () => null,
 }));
 
+import { ThemeProvider } from '@cloistr/ui';
 import AuthenticatedApp from '../components/AuthenticatedApp';
 import AddListModal from '../components/AddListModal';
 
@@ -85,4 +86,38 @@ test('a new list follows the reset time in Settings unless given its own', async
   fireEvent.submit(container.querySelector('form'));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].reset_time).toBe('');
+});
+
+describe('theme', () => {
+  const page = document.documentElement;
+  // What the shared colours go by: the attribute, and the class that forces light.
+  const looks = () => [page.getAttribute('data-theme'), page.classList.contains('cloistr-light')];
+  const openThemed = async () => {
+    window.matchMedia = (q) => ({ matches: /light/.test(q), addEventListener: () => {}, removeEventListener: () => {} });
+    render(<ThemeProvider><AuthenticatedApp /></ThemeProvider>);
+    fireEvent.click(await screen.findByTitle('Settings'));
+    await screen.findByDisplayValue('7');
+    return screen.getByLabelText('Theme');
+  };
+  afterEach(() => {
+    localStorage.clear();
+    document.cookie = 'cloistr-theme=; path=/; max-age=0';
+    page.removeAttribute('data-theme');
+    page.classList.remove('cloistr-light');
+  });
+
+  test('Dark turns the page dark on a light system, for every Cloistr app', async () => {
+    fireEvent.change(await openThemed(), { target: { value: 'dark' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+    await waitFor(() => expect(looks()).toEqual(['dark', false]));
+    expect(document.cookie).toContain('cloistr-theme=dark');
+    expect(server.puts[0].theme).toBe('dark');
+  });
+
+  test('a theme chosen in another Cloistr app is kept and shown', async () => {
+    document.cookie = 'cloistr-theme=dark; path=/';
+    server.profile.theme = 'light';
+    expect((await openThemed()).value).toBe('dark');
+    expect(looks()).toEqual(['dark', false]);
+  });
 });

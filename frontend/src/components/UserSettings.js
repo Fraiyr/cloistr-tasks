@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import InstallSection from './InstallSection';
+import { useThemeOptional } from '@cloistr/ui';
 import {
   isPushSupported,
   getPermissionState,
@@ -19,7 +21,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
   const [localSettings, setLocalSettings] = useState({
     previewTaskCount: 5,
     showCompletedInPreview: true,
-    theme: 'system',
     resetEnabled: true,
     resetTime: '06:00',
     resetTimezone: 'UTC',
@@ -27,6 +28,11 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
     customResetDays: [],
     ...userSettings
   });
+  // The theme belongs to the whole suite: ThemeProvider applies it, and shares it
+  // with every Cloistr app. Tasks used to apply its own copy over the top, which
+  // left the page light when Dark was chosen on a light system.
+  const suite = useThemeOptional();
+  const [theme, setTheme] = useState(suite?.theme || 'system');
   const [loading, setLoading] = useState(false);
   const [icalToken, setIcalToken] = useState(null);
   const [icalLoading, setIcalLoading] = useState(false);
@@ -85,7 +91,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
         body: JSON.stringify({
           preview_task_count: localSettings.previewTaskCount,
           show_completed_in_preview: localSettings.showCompletedInPreview,
-          theme: localSettings.theme,
+          theme,
           reset_enabled: localSettings.resetEnabled,
           reset_time: localSettings.resetTime,
           reset_timezone: localSettings.resetTimezone,
@@ -95,6 +101,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
       });
       
       if (response.ok) {
+        if (suite && theme !== suite.theme) suite.setTheme(theme);
         setUserSettings(localSettings);
         onSettingsUpdate();
         onClose();
@@ -213,10 +220,11 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
           <div className="settings-section">
             <h3>Appearance</h3>
             <div className="form-group">
-              <label>Theme</label>
+              <label htmlFor="theme">Theme</label>
               <select 
-                value={localSettings.theme} 
-                onChange={(e) => setLocalSettings({...localSettings, theme: e.target.value})}
+                id="theme"
+                value={theme}
+                onChange={(e) => setTheme(e.target.value)}
               >
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
@@ -391,6 +399,8 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
             </div>
           </div>
 
+          <InstallSection />
+
           {/* Data Export/Import */}
           <div className="settings-section">
             <h3>Data</h3>
@@ -433,10 +443,13 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                         const text = await file.text();
                         const data = JSON.parse(text);
                         if (!window.confirm(`Import ${data.lists?.length || 0} lists and boards, ${data.templates?.length || 0} tasks and ${data.board_cards?.length || 0} cards? They are added next to what you already have.`)) return;
-                        const res = await apiCall('/user/import', {
-                          method: 'POST',
-                          body: JSON.stringify(data),
-                        });
+                        const send = (path) => apiCall(path, { method: 'POST', body: JSON.stringify(data) });
+                        let res = await send('/user/import');
+                        if (res.status === 409) {
+                          const { error } = await res.json();
+                          if (!window.confirm(`${error}\n\nImport a second copy?`)) return;
+                          res = await send('/user/import?again=1');
+                        }
                         if (res.status === 413) {
                           alert('That file is too large. The limit is 25 MB.');
                         } else if (res.ok) {
