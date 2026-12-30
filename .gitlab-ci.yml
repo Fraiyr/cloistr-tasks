@@ -89,6 +89,40 @@ test:backend:
     - npm ci
     - npm test
 
+# Two people sharing a board and a list, and links to a card, in real Chromium
+# against the built page. sharing.mjs also runs the real backend and Postgres:
+# sharing is what broke most, and a page that reloads instead of sharing passes
+# every jsdom test. The browser comes with the image; install nothing newer
+# than its Playwright, or it will not find that browser.
+browser:
+  extends: .cloistr-rules
+  stage: test
+  image: mcr.microsoft.com/playwright:v1.49.0-jammy
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_PASSWORD: postgres
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_USER: postgres
+    DB_PASSWORD: postgres
+    SHOTS_DIR: "$CI_PROJECT_DIR/browser-shots"
+  script:
+    - mkdir -p "$SHOTS_DIR"
+    - (cd backend && npm ci --omit=dev)
+    - cd frontend
+    - npm ci --legacy-peer-deps
+    - npm run build
+    - export PLAYWRIGHT_FROM="$(npm root -g)"
+    - test -d "$PLAYWRIGHT_FROM/playwright" || { npm install --prefix /tmp/pw playwright@1.49.0; export PLAYWRIGHT_FROM=/tmp/pw/node_modules; }
+    - node e2e/sharing.mjs
+    - node e2e/card-deeplink.mjs
+  artifacts:
+    when: on_failure
+    paths: [browser-shots/]
+    expire_in: 1 week
+
 build:backend:
   extends: .kaniko-build
   stage: build
