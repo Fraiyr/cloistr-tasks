@@ -34,6 +34,8 @@ const Probe = () => {
 const show = () => render(<AuthProvider><Probe /></AuthProvider>);
 const calls = (path) => global.fetch.mock.calls.filter(([url]) => String(url).endsWith(path)).length;
 const token = () => localStorage.getItem('access_token');
+// What a refusal by the edge looks like to a browser when it lacks CORS headers.
+const noAnswer = () => { throw new TypeError('Failed to fetch'); };
 const inTurn = (...list) => () => (list.length > 1 ? list.shift() : list[0])();
 
 beforeEach(() => {
@@ -86,6 +88,16 @@ describe('a request whose sign-in needed renewing', () => {
     expect(outcome).toMatch(/still signed in/);
   });
 
+  test('the renewal gets no answer at all: still signed in', async () => {
+    answers['/lists'] = expired;
+    answers['/auth/refresh'] = noAnswer;
+    await load();
+    expect(token()).toBe('tok');
+    expect(calls('/lists')).toBe(1);
+    expect(outcome).toMatch(/still signed in/);
+    expect(screen.getByText('signed in')).toBeTruthy();
+  });
+
   test('refused again after renewing: signed out', async () => {
     answers['/lists'] = expired;
     await load();
@@ -117,6 +129,19 @@ describe('a renewal in the background', () => {
   });
 });
 
+test('a renewal in the background that gets no answer is tried again a minute later', async () => {
+  localStorage.setItem('token_expiry', later(4 * 60_000));
+  answers['/auth/refresh'] = inTurn(noAnswer, answers['/auth/refresh']);
+  show();
+  await screen.findByText('signed in');
+  await vi.advanceTimersByTimeAsync(2 * 60_000 + 500);
+  expect(calls('/auth/refresh')).toBe(1);
+  expect(token()).toBe('tok');
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(token()).toBe('new');
+  expect(screen.getByText('signed in')).toBeTruthy();
+});
+
 describe('opening Tasks', () => {
   test.each([429, 503])('answered %i: says so, keeps the sign-in, and opens by itself after the wait asked for', async (status) => {
     answers['/auth/token-info'] = inTurn(() => reply(status, {}, { 'Retry-After': '7' }), answers['/auth/token-info']);
@@ -127,6 +152,16 @@ describe('opening Tasks', () => {
     expect(calls('/auth/token-info')).toBe(1);
     expect(screen.queryByText('signed out')).toBeNull();
     await vi.advanceTimersByTimeAsync(3000);
+    expect(await screen.findByText('signed in')).toBeTruthy();
+  });
+
+  test('no answer when signing in from the shared session is tried again', async () => {
+    localStorage.clear();
+    nostr.authState = { activePubkey: ME };
+    nostr.signer = { getPublicKey: async () => ME, signEvent: async (e) => e };
+    answers['/auth/verify'] = inTurn(noAnswer, answers['/auth/verify']);
+    show();
+    await vi.advanceTimersByTimeAsync(2500);
     expect(await screen.findByText('signed in')).toBeTruthy();
   });
 
