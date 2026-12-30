@@ -246,23 +246,41 @@ describe('migration 023 (column is_done)', () => {
   const up = fs.readFileSync(path.join(MIGRATIONS, '023_column_is_done.sql'), 'utf8');
   const down = fs.readFileSync(path.join(MIGRATIONS, 'down/023_column_is_done.sql'), 'utf8');
 
+  // Its own database: the down script takes a column away, and other test files
+  // are using the shared one at the same moment.
+  const name = 'cloistr_tasks_m023_' + process.pid;
+  let own;
+  beforeAll(async () => {
+    const shared = process.env.DB_NAME;
+    process.env.DB_NAME = name;
+    try { await initializeDatabase(); } finally { process.env.DB_NAME = shared; }
+    own = createPool(name);
+  }, 30_000);
+  afterAll(async () => {
+    await own?.end();
+    const admin = createPool('postgres');
+    await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+    await admin.end();
+  });
+
   test('marks Done / Closed / Complete (any case, trimmed) and nothing else; down removes it', async () => {
-    const board = await makeBoard(OTHER, 'Migration board');
+    const { rows: [board] } = await own.query(
+      `INSERT INTO task_lists (name, list_type) VALUES ('Migration board', 'board') RETURNING id`);
     const names = ['done', ' CLOSED ', 'Complete', 'Doing', 'Completed', 'Not done'];
     const colIds = [];
     for (const n of names) {
-      const r = await pool.query(
-        `INSERT INTO board_columns (list_id, name, sort_order) VALUES ($1, $2, 9) RETURNING id`, [board.listId, n]);
+      const r = await own.query(
+        `INSERT INTO board_columns (list_id, name, sort_order) VALUES ($1, $2, 9) RETURNING id`, [board.id, n]);
       colIds.push(r.rows[0].id);
     }
 
-    await pool.query(down);
-    const gone = await pool.query(
-      `SELECT 1 FROM information_schema.columns WHERE table_name = 'board_columns' AND column_name = 'is_done'`);
-    expect(gone.rowCount).toBe(0);
+    await own.query(down);
+    const isDone = `SELECT 1 FROM information_schema.columns WHERE table_name = 'board_columns' AND column_name = 'is_done'`;
+    expect((await own.query(isDone)).rowCount).toBe(0);
+    expect((await pool.query(isDone)).rowCount).toBe(1); // the shared one is untouched
 
-    await pool.query(up);
-    const r = await pool.query(`SELECT id, is_done FROM board_columns WHERE id = ANY($1)`, [colIds]);
+    await own.query(up);
+    const r = await own.query(`SELECT id, is_done FROM board_columns WHERE id = ANY($1)`, [colIds]);
     const byId = Object.fromEntries(r.rows.map(x => [x.id, x.is_done]));
     expect(colIds.map(id => byId[id])).toEqual([true, true, true, false, false, false]);
   });
