@@ -56,7 +56,8 @@ function begin(who, body) {
   req.write(text.subarray(0, half));
   return { answer, finish: () => { req.end(text.subarray(half)); return answer; }, quit: () => req.destroy() };
 }
-const file = (more = {}) => ({ version: 1, lists: [{ id: 1, name: 'Handed over', list_type: 'board' }], ...more });
+let copy = 0; // a new file each time: the same one twice is refused for another reason
+const file = (more = {}) => ({ version: 1, lists: [{ id: 1, name: 'Handed over ' + ++copy, list_type: 'board' }], ...more });
 const run = (who, body = file()) => begin(who, body).finish();
 const settle = () => new Promise(r => setTimeout(r, 150));
 const get = async (who, path) => (await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, { headers: { Authorization: auth(who) } })).json();

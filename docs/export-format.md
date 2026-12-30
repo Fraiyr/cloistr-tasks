@@ -31,6 +31,8 @@ program that reads JSON can use it, and "Import Data" reads it back.
 - A file can claim anything, so who wrote what is never taken as fact. Comments
   are stored as yours, and every one is labelled "imported", with the key of the
   person the file names, even when that is you. Cards are marked the same way.
+- A file you have already imported is not added again while any list from it is
+  still there, unless you confirm that you want a second copy.
 - One import runs at a time per person, and two in all. Others are asked to try
   again in a minute.
 - The largest file accepted is 25 MB. Names and titles can be up to 8,192

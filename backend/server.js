@@ -10,6 +10,7 @@ import webpush from 'web-push';
 
 import { initializeDatabase, createPool, createAppPool } from './database/init.js';
 import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
+import { importData, earlierImport, fileHash } from './lib/dataImport.js';
 import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js';
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
@@ -1668,9 +1669,6 @@ app.get('/api/user/export', authenticateToken, async (req, res) => {
 });
 
 // Values from an import file: a bad date or key is dropped, not an error.
-const importedDate = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : null);
-const importedPubkey = (v) => (/^[0-9a-f]{64}$/.test(v) ? v : null);
-
 // The same limits the forms have, for each text field in an import file.
 const IMPORT_TEXT_LIMITS = {
   lists: { name: 'name', description: 'long_text' },
@@ -1708,255 +1706,18 @@ app.post('/api/user/import', async (req, res) => {
     const tooLong = importTooLong(data);
     if (tooLong) return res.status(400).json(tooLong);
 
-    const client = await pool.connect();
-    const stats = {
-      lists: 0, templates: 0, labels: 0, labels_skipped: 0, board_columns: 0, board_cards: 0, comments: 0,
-      // Importing never invites anyone: the person shares again if they want to.
-      shares_not_restored: (data.shares || []).length,
-    };
+    // A page that lost our answer invites another try. Unless the person says
+    // they want a second copy, a file whose lists are still here is not added again.
+    const hash = fileHash(data);
+    const earlier = req.query.again === '1' ? null : await earlierImport(pool, userId, hash);
+    if (earlier) {
+      return res.status(409).json({ error: 'You already imported this file, and its lists are still here.', imported_at: earlier });
+    }
 
+    const client = await pool.connect();
     try {
       await client.query('BEGIN');
-
-      // Map old IDs to new IDs for FK resolution.
-      const listIdMap = {};
-      const templateIdMap = {};
-      const labelIdMap = {};
-      const columnIdMap = {};
-      const cardIdMap = {};
-      const tagIdMap = {};
-
-      // Import labels first (templates reference them).
-      // A label the person already has is used as it is, colour included.
-      for (const label of (data.labels || [])) {
-        const added = await client.query(
-          `INSERT INTO labels (user_id, name, color)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (user_id, name) DO NOTHING
-           RETURNING id`,
-          [userId, label.name, label.color],
-        );
-        if (added.rows.length) {
-          labelIdMap[label.id] = added.rows[0].id;
-          stats.labels++;
-        } else {
-          const existing = await client.query(
-            'SELECT id FROM labels WHERE user_id = $1 AND name = $2', [userId, label.name]);
-          labelIdMap[label.id] = existing.rows[0].id;
-          stats.labels_skipped++;
-        }
-      }
-
-      // Import lists.
-      const maxSort = await client.query(
-        'SELECT COALESCE(MAX(sort_order), 0) AS max FROM task_lists WHERE user_id = $1',
-        [userId],
-      );
-      let sortOffset = maxSort.rows[0].max;
-
-      for (const list of (data.lists || [])) {
-        sortOffset++;
-        const result = await client.query(`
-          INSERT INTO task_lists (
-            name, description, icon, color, user_id, sort_order, list_type,
-            reset_enabled, reset_time, reset_days, custom_reset_days
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-          RETURNING id
-        `, [
-          list.name, list.description, list.icon || '📋', list.color || '#3b82f6',
-          userId, sortOffset, list.list_type || 'recurring',
-          list.reset_enabled !== false, list.reset_time || null,
-          list.reset_days || 'daily',
-          Array.isArray(list.custom_reset_days) ? list.custom_reset_days : [],
-        ]);
-        listIdMap[list.id] = result.rows[0].id;
-        stats.lists++;
-
-        // Seed default board columns if the import doesn't include them.
-        if ((list.list_type || 'recurring') === 'board') {
-          const importedColumns = (data.board_columns || []).filter(c => c.list_id === list.id);
-          if (importedColumns.length === 0) {
-            const defaults = ['To Do', 'In Progress', 'Done'];
-            for (let i = 0; i < defaults.length; i++) {
-              const colRes = await client.query(
-                'INSERT INTO board_columns (list_id, name, sort_order, is_done) VALUES ($1, $2, $3, $4) RETURNING id',
-                [listIdMap[list.id], defaults[i], i + 1, isDoneColumnName(defaults[i])],
-              );
-              columnIdMap[`default-${list.id}-${i}`] = colRes.rows[0].id;
-            }
-          }
-        }
-      }
-
-      // Import board columns.
-      for (const col of (data.board_columns || [])) {
-        const newListId = listIdMap[col.list_id];
-        if (!newListId) continue;
-        const result = await client.query(
-          'INSERT INTO board_columns (list_id, name, color, sort_order, collapsed, is_done) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-          [newListId, col.name, col.color, col.sort_order, col.collapsed || false,
-           typeof col.is_done === 'boolean' ? col.is_done : isDoneColumnName(col.name)],
-        );
-        columnIdMap[col.id] = result.rows[0].id;
-        stats.board_columns++;
-      }
-
-      // Import board tags.
-      for (const tag of (data.board_tags || [])) {
-        const newListId = listIdMap[tag.list_id];
-        if (!newListId) continue;
-        const result = await client.query(
-          `INSERT INTO board_tags (list_id, name, color) VALUES ($1, $2, $3)
-           ON CONFLICT (list_id, name) DO UPDATE SET color = EXCLUDED.color
-           RETURNING id`,
-          [newListId, tag.name, tag.color],
-        );
-        tagIdMap[tag.id] = result.rows[0].id;
-      }
-
-      // Import templates (parent templates first, then children).
-      const topLevel = (data.templates || []).filter(t => !t.parent_template_id);
-      const children = (data.templates || []).filter(t => t.parent_template_id);
-
-      for (const t of topLevel) {
-        const newListId = listIdMap[t.list_id];
-        if (!newListId) continue;
-        const result = await client.query(`
-          INSERT INTO task_templates (
-            list_id, name, description, time_slot, estimated_minutes,
-            sort_order, priority, due_date, recurring_deadline,
-            reminder_offset_minutes
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-          RETURNING id
-        `, [
-          newListId, t.name, t.description, t.time_slot, t.estimated_minutes,
-          t.sort_order, t.priority || 'medium', t.due_date, t.recurring_deadline,
-          t.reminder_offset_minutes,
-        ]);
-        templateIdMap[t.id] = result.rows[0].id;
-        stats.templates++;
-      }
-
-      for (const t of children) {
-        const newListId = listIdMap[t.list_id];
-        const newParentId = templateIdMap[t.parent_template_id];
-        if (!newListId || !newParentId) continue;
-        const result = await client.query(`
-          INSERT INTO task_templates (
-            list_id, name, description, time_slot, estimated_minutes,
-            sort_order, priority, due_date, recurring_deadline,
-            parent_template_id, reminder_offset_minutes
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-          RETURNING id
-        `, [
-          newListId, t.name, t.description, t.time_slot, t.estimated_minutes,
-          t.sort_order, t.priority || 'medium', t.due_date, t.recurring_deadline,
-          newParentId, t.reminder_offset_minutes,
-        ]);
-        templateIdMap[t.id] = result.rows[0].id;
-        stats.templates++;
-      }
-
-      // Re-link template → label associations.
-      for (const tl of (data.template_labels || [])) {
-        const newTemplateId = templateIdMap[tl.template_id];
-        const newLabelId = labelIdMap[tl.label_id];
-        if (!newTemplateId || !newLabelId) continue;
-        await client.query(
-          'INSERT INTO task_template_labels (template_id, label_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [newTemplateId, newLabelId],
-        );
-      }
-
-      // Task history. Without it, finished tasks in a completion list come back.
-      // Dates after today are skipped: they would hold the list on a future day.
-      const history = (data.task_history || []).filter(h => templateIdMap[h.template_id]
-        && importedDate(h.reset_date) && String(h.reset_date).slice(0, 10) <= new Date().toISOString().slice(0, 10));
-      await client.query(`
-        INSERT INTO tasks (template_id, list_id, reset_date, completed_at)
-        SELECT h.template_id, tt.list_id, h.day, h.done
-        FROM unnest($1::int[], $2::date[], $3::timestamp[]) AS h(template_id, day, done)
-        JOIN task_templates tt ON tt.id = h.template_id
-        ON CONFLICT (template_id, reset_date) DO NOTHING
-      `, [
-        history.map(h => templateIdMap[h.template_id]),
-        history.map(h => String(h.reset_date).slice(0, 10)),
-        history.map(h => importedDate(h.completed_at)),
-      ]);
-
-      // Import board cards.
-      for (const card of (data.board_cards || [])) {
-        const newListId = listIdMap[card.list_id];
-        const newColumnId = columnIdMap[card.column_id];
-        if (!newListId || !newColumnId) continue;
-        const result = await client.query(`
-          INSERT INTO board_cards (
-            column_id, list_id, title, description, priority, due_date,
-            author_pubkey, assignee_pubkey, sort_order, imported_author_pubkey, created_at
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamp, NOW()))
-          RETURNING id
-        `, [
-          newColumnId, newListId, card.title, card.description,
-          card.priority || 3, card.due_date,
-          userId, card.assignee_pubkey, card.sort_order,
-          // Set on every imported card, so each one can be marked as imported.
-          importedPubkey(card.author_pubkey) || userId, importedDate(card.created_at),
-        ]);
-        cardIdMap[card.id] = result.rows[0].id;
-        stats.board_cards++;
-      }
-
-      // Re-link card → tag associations.
-      for (const ct of (data.board_card_tags || [])) {
-        const newCardId = cardIdMap[ct.card_id];
-        const newTagId = tagIdMap[ct.tag_id];
-        if (!newCardId || !newTagId) continue;
-        await client.query(
-          'INSERT INTO board_card_tags (card_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [newCardId, newTagId],
-        );
-      }
-
-      // Import checklists.
-      for (const item of (data.board_checklists || [])) {
-        const newCardId = cardIdMap[item.card_id];
-        if (!newCardId) continue;
-        await client.query(
-          'INSERT INTO card_checklist_items (card_id, text, done, sort_order) VALUES ($1, $2, $3, $4)',
-          [newCardId, item.text, item.done || false, item.sort_order],
-        );
-      }
-
-      // Import comments, oldest first so a reply finds its parent. A file can
-      // claim anything, so the importer is the author and the original writer
-      // is kept as the unverified label shown beside it. Every comment is marked,
-      // above all those the file gives to the importer: whoever made the file may
-      // have put words in their mouth.
-      const commentIdMap = {};
-      for (const c of (data.board_comments || [])) {
-        const newListId = listIdMap[c.list_id];
-        const newCardId = c.card_id == null ? null : cardIdMap[c.card_id];
-        if (!newListId || newCardId === undefined || !c.body) continue;
-        const writer = importedPubkey(c.author_pubkey);
-        const label = `imported${writer ? `, by ${nip19.npubEncode(writer)}` : ''}${c.author_label ? ` (${c.author_label})` : ''}`;
-        const result = await client.query(`
-          INSERT INTO card_comments (
-            list_id, card_id, parent_comment_id, author_pubkey, author_label, body, created_at
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::timestamp, NOW()))
-          RETURNING id
-        `, [
-          newListId, newCardId, commentIdMap[c.parent_comment_id] || null, userId,
-          label.slice(0, 100), c.body, importedDate(c.created_at),
-        ]);
-        commentIdMap[c.id] = result.rows[0].id;
-        stats.comments++;
-      }
-
+      const stats = await importData(client, userId, data, hash);
       await client.query('COMMIT');
       res.json({ message: 'Import completed', stats });
     } catch (err) {
