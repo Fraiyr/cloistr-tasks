@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import InstallSection from './InstallSection';
+import { useThemeOptional } from '@cloistr/ui';
 import {
   isPushSupported,
   getPermissionState,
@@ -8,29 +10,35 @@ import {
 } from '../lib/push';
 import { useEscapeKey } from '../lib/escapeKey';
 
+// Every zone the browser knows, with the saved one and this device's own first.
+function timezoneOptions(saved) {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const all = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [];
+  return [...new Set([saved, here, 'UTC', ...all])].filter(Boolean);
+}
+
 function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSettingsUpdate }) {
   const [localSettings, setLocalSettings] = useState({
     previewTaskCount: 5,
     showCompletedInPreview: true,
-    theme: 'system',
     resetEnabled: true,
     resetTime: '06:00',
     resetTimezone: 'UTC',
     resetDays: 'daily',
     customResetDays: [],
-    autoCreateTasks: true,
-    notificationEmail: false,
-    notificationBrowser: true,
     ...userSettings
   });
+  // The theme belongs to the whole suite: ThemeProvider applies it, and shares it
+  // with every Cloistr app. Tasks used to apply its own copy over the top, which
+  // left the page light when Dark was chosen on a light system.
+  const suite = useThemeOptional();
+  const [theme, setTheme] = useState(suite?.theme || 'system');
   const [loading, setLoading] = useState(false);
   const [icalToken, setIcalToken] = useState(null);
   const [icalLoading, setIcalLoading] = useState(false);
   const [icalCopied, setIcalCopied] = useState(false);
 
-  // Push notifications (board activity): separate from the
-  // localSettings.notificationBrowser preference above, which is just a
-  // stored flag. This tracks the ACTUAL browser subscription state —
+  // Push notifications (board activity): the ACTUAL browser subscription state —
   // Notification permission + an active PushSubscription — since that's
   // what determines whether notifications will really arrive.
   const [pushSupported] = useState(isPushSupported());
@@ -83,50 +91,29 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
         body: JSON.stringify({
           preview_task_count: localSettings.previewTaskCount,
           show_completed_in_preview: localSettings.showCompletedInPreview,
-          theme: localSettings.theme,
+          theme,
           reset_enabled: localSettings.resetEnabled,
           reset_time: localSettings.resetTime,
           reset_timezone: localSettings.resetTimezone,
           reset_days: localSettings.resetDays,
-          custom_reset_days: localSettings.customResetDays,
-          auto_create_tasks: localSettings.autoCreateTasks,
-          notification_email: localSettings.notificationEmail,
-          notification_browser: localSettings.notificationBrowser
+          custom_reset_days: localSettings.customResetDays
         })
       });
       
       if (response.ok) {
+        if (suite && theme !== suite.theme) suite.setTheme(theme);
         setUserSettings(localSettings);
         onSettingsUpdate();
         onClose();
       } else {
-        alert('Failed to save settings');
+        const err = await response.json().catch(() => ({}));
+        alert(err.error || 'Failed to save settings');
       }
     } catch (error) {
       console.error('Error saving settings:', error);
       alert('Error saving settings');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleManualReset = async () => {
-    if (!window.confirm('Are you sure you want to reset all tasks? This will create new task instances for today.')) {
-      return;
-    }
-
-    try {
-      const response = await apiCall('/user/reset', { method: 'POST' });
-      if (response.ok) {
-        const result = await response.json();
-        alert('Manual reset completed! ' + result.tasksCreated + ' tasks created.');
-        onSettingsUpdate();
-      } else {
-        alert('Failed to reset tasks');
-      }
-    } catch (error) {
-      console.error('Error during manual reset:', error);
-      alert('Error during manual reset');
     }
   };
 
@@ -208,11 +195,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
     });
   };
 
-  const timezones = [
-    'UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
-    'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Asia/Tokyo', 'Asia/Shanghai',
-    'Australia/Sydney', 'Pacific/Auckland'
-  ];
+  const timezones = timezoneOptions(localSettings.resetTimezone);
 
   const weekdays = [
     { value: 'sunday', label: 'Sunday' },
@@ -237,10 +220,11 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
           <div className="settings-section">
             <h3>Appearance</h3>
             <div className="form-group">
-              <label>Theme</label>
+              <label htmlFor="theme">Theme</label>
               <select 
-                value={localSettings.theme} 
-                onChange={(e) => setLocalSettings({...localSettings, theme: e.target.value})}
+                id="theme"
+                value={theme}
+                onChange={(e) => setTheme(e.target.value)}
               >
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
@@ -315,8 +299,9 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                   </div>
                   
                   <div className="form-group">
-                    <label>Timezone</label>
+                    <label htmlFor="reset-timezone">Timezone</label>
                     <select
+                      id="reset-timezone"
                       value={localSettings.resetTimezone}
                       onChange={(e) => setLocalSettings({
                         ...localSettings, 
@@ -371,20 +356,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                     </div>
                   </div>
                 )}
-
-                <div className="form-group">
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={localSettings.autoCreateTasks}
-                      onChange={(e) => setLocalSettings({
-                        ...localSettings, 
-                        autoCreateTasks: e.target.checked
-                      })}
-                    />
-                    Automatically create daily tasks from templates
-                  </label>
-                </div>
               </React.Fragment>
             )}
           </div>
@@ -392,34 +363,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
           {/* Notification Settings */}
           <div className="settings-section">
             <h3>Notifications</h3>
-            
-            <div className="form-group">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={localSettings.notificationEmail}
-                  onChange={(e) => setLocalSettings({
-                    ...localSettings, 
-                    notificationEmail: e.target.checked
-                  })}
-                />
-                Email notifications
-              </label>
-            </div>
-
-            <div className="form-group">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={localSettings.notificationBrowser}
-                  onChange={(e) => setLocalSettings({
-                    ...localSettings, 
-                    notificationBrowser: e.target.checked
-                  })}
-                />
-                Browser notifications
-              </label>
-            </div>
 
             <div className="form-group">
               <label className="checkbox-label">
@@ -456,6 +399,8 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
             </div>
           </div>
 
+          <InstallSection />
+
           {/* Data Export/Import */}
           <div className="settings-section">
             <h3>Data</h3>
@@ -473,7 +418,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;
-                      a.download = `ritual-forge-export-${new Date().toISOString().split('T')[0]}.json`;
+                      a.download = `cloistr-tasks-export-${new Date().toISOString().split('T')[0]}.json`;
                       a.click();
                       URL.revokeObjectURL(url);
                     } catch (e) {
@@ -497,14 +442,19 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                       try {
                         const text = await file.text();
                         const data = JSON.parse(text);
-                        if (!window.confirm(`Import ${data.lists?.length || 0} lists and ${data.templates?.length || 0} templates? This adds data alongside your existing data.`)) return;
+                        if (!window.confirm(`Import ${data.lists?.length || 0} lists and boards, ${data.templates?.length || 0} tasks and ${data.board_cards?.length || 0} cards? They are added next to what you already have.`)) return;
                         const res = await apiCall('/user/import', {
                           method: 'POST',
                           body: JSON.stringify(data),
                         });
-                        if (res.ok) {
+                        if (res.status === 413) {
+                          alert('That file is too large. The limit is 25 MB.');
+                        } else if (res.ok) {
                           const result = await res.json();
-                          alert(`Imported ${result.stats.lists} lists, ${result.stats.templates} templates, ${result.stats.labels} labels.`);
+                          const s = result.stats;
+                          alert(`Imported ${s.lists} lists and boards, ${s.templates} tasks, ${s.board_cards} cards and ${s.comments} comments.`
+                            + (s.labels_skipped ? `\n\n${s.labels_skipped} labels you already have were left as they are.` : '')
+                            + (s.shares_not_restored ? '\n\nNobody was invited to the imported copies. Share them again if you want to.' : ''));
                           onSettingsUpdate();
                         } else {
                           const err = await res.json().catch(() => ({}));
@@ -521,7 +471,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                   Import Data
                 </button>
               </div>
-              <small>Export downloads all your lists, tasks, boards, and labels as JSON. Import adds data alongside existing data.</small>
+              <small>Export downloads your lists, tasks, boards, comments and labels, including boards shared with you, as one JSON file. Import adds a file's contents next to what you already have.</small>
             </div>
           </div>
 
@@ -585,22 +535,6 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                 <small>Creates a private URL you can paste into your calendar app.</small>
               </div>
             )}
-          </div>
-
-          {/* Manual Actions */}
-          <div className="settings-section">
-            <h3>Manual Actions</h3>
-            
-            <div className="form-group">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleManualReset}
-              >
-                Reset Tasks Now
-              </button>
-              <small>Create today's tasks immediately (if not already created)</small>
-            </div>
           </div>
         </div>
 

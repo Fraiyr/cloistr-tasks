@@ -87,9 +87,10 @@ describe('dashboard follows changes made in board settings', () => {
     const form = await openSettings('Alpha');
     fireEvent.click(within(form).getByRole('button', { name: 'Delete List' }));
 
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Failed to delete list'));
+    // The server is told once Undo has run out.
+    expect(await screen.findByText('"Alpha" could not be deleted.', {}, { timeout: 12_000 })).toBeTruthy();
     expect(tile('Alpha')).not.toBeNull();
-  });
+  }, 15_000);
 
   test('a renamed board shows its new name', async () => {
     render(<AuthenticatedApp />);
@@ -114,8 +115,10 @@ describe('dashboard follows changes made in board settings', () => {
 
     fireEvent.click(screen.getByTitle('Board settings'));
     form = (await screen.findByRole('button', { name: 'Delete List' })).closest('form');
+    // Reopened on the saved value, and a second save has nothing to change back.
+    expect(within(form).getByDisplayValue(/^Public/)).toBeTruthy();
     fireEvent.click(within(form).getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(server.puts).toHaveLength(2));
-    expect(server.puts.map(p => p.visibility)).toEqual(['public', 'public']);
+    expect(server.puts.map(p => p.visibility)).toEqual(['public', undefined]);
   });
 });

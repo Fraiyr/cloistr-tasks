@@ -41,7 +41,11 @@ function TaskItem({ task, onToggle, onEdit, readOnly }) {
         onClick={() => onEdit && onEdit(task)}
       >
         <div className="task-main">
-          <h4>{task.template_name}</h4>
+          <h4>
+            {onEdit
+              ? <button type="button" className="task-name-button">{task.template_name}</button>
+              : task.template_name}
+          </h4>
           {task.time_slot && (
             <span className="task-time">{formatTime(task.time_slot)}</span>
           )}

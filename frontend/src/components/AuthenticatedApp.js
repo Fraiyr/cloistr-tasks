@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Header, Footer } from '@cloistr/ui/components';
 import { useAuth } from './AuthContext';
 import TaskListModal from './TaskListModal';
 import UserSettings from './UserSettings';
+import ServerUnreachable from './ServerUnreachable';
 import AddListModal from './AddListModal';
 import AddTaskModal from './AddTaskModal';
 import DragDropList from './DragDropList';
@@ -11,12 +12,19 @@ import BoardView from './BoardView';
 import { isSharedList, shareLabel, canWriteList } from '../lib/accessHelpers';
 import { registerServiceWorkerIfGranted } from '../lib/push';
 import { serviceConfig } from '../lib/serviceConfig';
-import { parseCardPath, showCardInAddressBar } from '../lib/cardLink';
+import {
+  parseCardPath, parseListPath, showCardInAddressBar,
+  openListInAddressBar, closeListInAddressBar, setOpenList,
+} from '../lib/cardLink';
 import { useEscapeKey } from '../lib/escapeKey';
+
+// How long a deleted list can be brought back before the server is told.
+const UNDO_MS = 10_000;
 
 function AuthenticatedApp() {
   const { user, logout, apiCall, formatPubkey } = useAuth();
   const [lists, setLists] = useState([]);
+  const [listsFailed, setListsFailed] = useState(false);
   const [selectedList, setSelectedList] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showAddList, setShowAddList] = useState(false);
@@ -27,11 +35,14 @@ function AuthenticatedApp() {
   // the message shown when a /card/<id> link cannot be opened.
   const [linkedCardId, setLinkedCardId] = useState(null);
   const [cardLinkError, setCardLinkError] = useState(null);
+  const [initialTemplateId, setInitialTemplateId] = useState(null);
+  // Lists waiting out their Undo time: id -> { list, index, timer }.
+  const pendingDeletes = useRef(new Map());
+  const [undoLists, setUndoLists] = useState([]);
   
   const [userSettings, setUserSettings] = useState({
     previewTaskCount: 5,
     showCompletedInPreview: true,
-    theme: 'system',
     resetEnabled: true,
     resetTime: '06:00',
     resetDays: 'daily',
@@ -50,7 +61,7 @@ function AuthenticatedApp() {
     setSelectedList(null);
     setTaskPreviews({});
     setLoading(true);
-    loadLists().then(openLinkedCard);
+    loadLists().then(openFromAddress);
     loadUserSettings();
   }, [user?.pubkey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -64,50 +75,154 @@ function AuthenticatedApp() {
     });
   }, []);
 
-  useEffect(() => {
-    const theme = userSettings.theme === 'system' 
-      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-      : userSettings.theme;
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [userSettings.theme]);
-
-  useEffect(() => {
-    if (userSettings.theme === 'system') {
-      const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-      const handleChange = () => {
-        document.documentElement.setAttribute('data-theme', 
-          mediaQuery.matches ? 'dark' : 'light'
-        );
-      };
-      
-      mediaQuery.addEventListener('change', handleChange);
-      return () => mediaQuery.removeEventListener('change', handleChange);
-    }
-  }, [userSettings.theme]);
-
   useEscapeKey(() => {
     if (showSettings) setShowSettings(false);
     else if (showAddList) setShowAddList(false);
     else if (showAddTask) setShowAddTask(false);
-    else if (selectedList) setSelectedList(null);
+    else if (selectedList) closeList();
   });
 
   const loadLists = async () => {
     try {
       const response = await apiCall('/lists');
       if (response.ok) {
-        const data = await response.json();
+        const data = (await response.json()).filter(l => !pendingDeletes.current.has(l.id));
         setLists(data);
-        data.forEach(list => loadTaskPreview(list.id));
+        setListsFailed(false);
+        data.filter(list => list.list_type !== 'board').forEach(list => loadTaskPreview(list.id));
         return data;
       }
+      setListsFailed(true);
     } catch (error) {
       console.error('Error loading lists:', error);
+      setListsFailed(true);
     } finally {
       setLoading(false);
     }
     return null;
   };
+
+  const openList = (list, templateId = null) => {
+    setInitialTemplateId(templateId);
+    setSelectedList(list);
+    openListInAddressBar(list.id);
+  };
+
+  const closeList = () => {
+    setSelectedList(null);
+    setLinkedCardId(null);
+    closeListInAddressBar();
+  };
+
+  // Show what the address names: on load, and after Back or Forward.
+  const openFromAddress = (loadedLists) => {
+    const listId = parseListPath(window.location.pathname);
+    if (!listId) {
+      setOpenList(null);
+      return openLinkedCard(loadedLists);
+    }
+    // Lists failed to load: keep the address, so Try again or a reload works.
+    if (!loadedLists) return undefined;
+    const list = loadedLists.find(l => l.id === listId);
+    setOpenList(list ? listId : null);
+    setSelectedList(list || null);
+    if (!list) {
+      setCardLinkError("This list doesn't exist, or this account can't see it.");
+      window.history.replaceState(null, '', '/');
+    }
+    return undefined;
+  };
+
+  const followAddress = useRef(null);
+  followAddress.current = () => {
+    setLinkedCardId(null);
+    if (!parseListPath(window.location.pathname) && !parseCardPath(window.location.pathname)) {
+      setOpenList(null);
+      setSelectedList(null);
+    } else openFromAddress(lists);
+  };
+  useEffect(() => {
+    const onPopState = () => followAddress.current();
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Deleting hides the list at once, but the server is only told once Undo has
+  // run out with this page still open. Closing or reloading the page, signing
+  // out or switching key in that time cancels the delete.
+  const forgetDelete = (listId) => {
+    const pending = pendingDeletes.current.get(listId);
+    if (pending) clearTimeout(pending.timer);
+    pendingDeletes.current.delete(listId);
+    setUndoLists(prev => prev.filter(l => l.id !== listId));
+    return pending;
+  };
+
+  // Back in its old place at once, then refreshed: it may have changed meanwhile.
+  const restoreList = ({ list, index }) => {
+    setLists(prev => (prev.some(l => l.id === list.id) ? prev : [...prev.slice(0, index), list, ...prev.slice(index)]));
+    loadLists();
+  };
+
+  const finishDelete = async (listId) => {
+    const { list } = pendingDeletes.current.get(listId);
+    let status = 0;
+    try {
+      status = (await apiCall('/lists/' + listId, { method: 'DELETE' })).status;
+    } catch (error) {
+      console.error('Error deleting list:', error);
+    }
+    const pending = forgetDelete(listId);
+    if (status === 404) setCardLinkError('"' + list.name + '" was already deleted somewhere else.');
+    else if (status < 200 || status >= 300) {
+      setCardLinkError('"' + list.name + '" could not be deleted.');
+      if (pending) restoreList(pending);
+    }
+  };
+
+  const finishDeleteRef = useRef(null);
+  finishDeleteRef.current = finishDelete;
+
+  const deleteList = (list) => {
+    closeList();
+    pendingDeletes.current.set(list.id, {
+      list,
+      index: lists.findIndex(l => l.id === list.id),
+      timer: setTimeout(() => {
+        // Too late to undo from here; still hidden while the server answers.
+        setUndoLists(prev => prev.filter(l => l.id !== list.id));
+        finishDeleteRef.current(list.id);
+      }, UNDO_MS),
+    });
+    setUndoLists(prev => [...prev, list]);
+    setLists(prev => prev.filter(l => l.id !== list.id));
+  };
+
+  const undoDelete = (listId) => {
+    const pending = forgetDelete(listId);
+    if (pending) restoreList(pending);
+  };
+
+  useEffect(() => {
+    const cancelDeletes = () => {
+      for (const { timer } of pendingDeletes.current.values()) clearTimeout(timer);
+      pendingDeletes.current.clear();
+      setUndoLists([]);
+    };
+    // A page kept for Back (bfcache) would otherwise resume the timer later.
+    const onPageHide = () => { cancelDeletes(); loadListsOnReturn.current = true; };
+    const onPageShow = () => { if (loadListsOnReturn.current) { loadListsOnReturn.current = false; loadListsRef.current(); } };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+      cancelDeletes();
+    };
+  }, [user?.pubkey]);
+  const loadListsOnReturn = useRef(false);
+  const loadListsRef = useRef(null);
+  loadListsRef.current = loadLists;
 
   // A cold load of /card/<id> (including one that went through sign-in
   // first, since the login screen leaves the path alone) opens the board that
@@ -131,6 +246,7 @@ function AuthenticatedApp() {
       const board = listId ? loadedLists.find(l => l.id === listId) : null;
       if (board) {
         setLinkedCardId(cardId);
+        setOpenList(board.id);
         setSelectedList(board);
         return;
       }
@@ -151,9 +267,9 @@ function AuthenticatedApp() {
           ...prev,
           previewTaskCount: data.preview_task_count || 5,
           showCompletedInPreview: data.show_completed_in_preview !== false,
-          theme: data.theme || 'system',
           resetEnabled: data.reset_enabled !== false,
           resetTime: data.reset_time || '06:00',
+          resetTimezone: data.reset_timezone || 'UTC',
           resetDays: data.reset_days || 'daily',
           customResetDays: data.custom_reset_days || []
         }));
@@ -223,10 +339,6 @@ function AuthenticatedApp() {
   const applyListUpdate = (updated) => {
     setLists(prev => prev.map(l => (l.id === updated.id ? { ...l, ...updated } : l)));
     setSelectedList(prev => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
-  };
-
-  const removeList = (listId) => {
-    setLists(prev => prev.filter(l => l.id !== listId));
   };
 
   const getCompletionPercentage = (list) => {
@@ -331,7 +443,9 @@ function AuthenticatedApp() {
             </button>
           </div>
           
-          {lists.length === 0 ? (
+          {lists.length === 0 && listsFailed ? (
+            <ServerUnreachable onRetry={loadLists} />
+          ) : lists.length === 0 ? (
             <div className="empty-state">
               <h3>No task lists yet!</h3>
               <p>Create your first task list to get started with organizing your daily routines.</p>
@@ -357,7 +471,7 @@ function AuthenticatedApp() {
                 return (
                   <div 
                     className="list-card"
-                    onClick={() => setSelectedList(list)}
+                    onClick={() => openList(list)}
                   >
                     <div className="list-header">
                       <div 
@@ -405,6 +519,8 @@ function AuthenticatedApp() {
                       </div>
                     )}
 
+                    {/* Boards hold cards, not daily tasks. */}
+                    {list.list_type !== 'board' && (
                     <div className="task-preview">
                       <h4 style={{ 
                         fontSize: '1rem', 
@@ -457,7 +573,16 @@ function AuthenticatedApp() {
                               >
                                 {task.completed_at ? '✓' : ''}
                               </div>
-                              <span className="task-preview-name">{task.template_name}</span>
+                              <button
+                                type="button"
+                                className="task-preview-name task-name-button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openList(list, task.template_id);
+                                }}
+                              >
+                                {task.template_name}
+                              </button>
                               {task.time_slot && (
                                 <span className="task-preview-time">
                                   • {task.time_slot}
@@ -478,6 +603,7 @@ function AuthenticatedApp() {
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 );
               }}
@@ -514,12 +640,12 @@ function AuthenticatedApp() {
       {selectedList && selectedList.list_type === 'board' ? (
         <BoardView
           list={selectedList}
-          onClose={() => { setSelectedList(null); setLinkedCardId(null); }}
+          onClose={closeList}
           apiCall={apiCall}
           user={user}
           initialCardId={linkedCardId}
           onListUpdated={applyListUpdate}
-          onListDeleted={removeList}
+          onListDeleted={deleteList}
           onInitialCardMissing={() => {
             setCardLinkError('Card #' + linkedCardId + " doesn't exist, or this account can't see it.");
             setLinkedCardId(null);
@@ -528,7 +654,9 @@ function AuthenticatedApp() {
       ) : selectedList && (
         <TaskListModal
           list={selectedList}
-          onClose={() => setSelectedList(null)}
+          onClose={closeList}
+          onDelete={deleteList}
+          initialTemplateId={initialTemplateId}
           apiCall={apiCall}
           user={user}
           onTasksUpdated={() => {
@@ -555,6 +683,17 @@ function AuthenticatedApp() {
           apiCall={apiCall}
           onClose={() => setShowLabelManager(false)}
         />
+      )}
+
+      {undoLists.length > 0 && (
+        <div className="undo-toast" role="status">
+          {undoLists.map(list => (
+            <div key={list.id} className="undo-toast-row">
+              <span>Deleted "{list.name}"</span>
+              <button type="button" className="btn btn-secondary btn-small" aria-label={'Undo deleting ' + list.name} onClick={() => undoDelete(list.id)}>Undo</button>
+            </div>
+          ))}
+        </div>
       )}
 
       <Footer />

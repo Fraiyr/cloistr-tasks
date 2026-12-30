@@ -14,6 +14,8 @@ import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js'
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
+import { buildExport } from './lib/dataExport.js';
+import { startToday, startTodayQuietly, listDay } from './lib/dailyTasks.js';
 
 // Import nostr-tools for signature verification
 import { verifyEvent, getPublicKey } from 'nostr-tools/pure';
@@ -28,7 +30,9 @@ dotenv.config();
 // NIP-98 HTTP Auth. The only event kind /api/auth/verify will accept.
 const AUTH_EVENT_KIND = 27235;
 
-const FIELD_LIMITS = { name: 8192, title: 8192, label_name: 2000 };
+// long_text equals the request limit (express.json's 100 KB = 102,400 bytes), so
+// nothing saved through the API can be longer and every export imports back.
+const FIELD_LIMITS = { name: 8192, title: 8192, label_name: 2000, long_text: 102_400 };
 
 function fieldTooLong(value, field, limit) {
   if (value != null && String(value).length > limit) {
@@ -151,13 +155,50 @@ const metricsMiddleware = (req, res, next) => {
 app.use(helmet());
 app.use(cors());
 app.use(morgan('combined'));
+// A backup can be far bigger than any other request. Only a signed-in person
+// gets the larger limit; the general parser below then skips the parsed body.
+// An import can be 25 MB and holds it all in memory, so few run at once: one per
+// person, two in all. The slot is taken before the body is read. It is given
+// back when the import itself ends, not when the page goes away: closing the tab
+// does not stop the work.
+const MAX_IMPORTS = 2;
+const importing = new Set();
+function takeImportSlot(req, res, next) {
+  const who = req.user.id;
+  if (importing.has(who)) {
+    return res.status(429).json({ error: 'Your last import is still running. Try again in a minute.' });
+  }
+  if (importing.size >= MAX_IMPORTS) {
+    return res.status(429).json({ error: 'Tasks is busy with other imports. Try again in a minute.' });
+  }
+  importing.add(who);
+  req.importStarted = false;
+  req.freeImportSlot = () => importing.delete(who);
+  // Refused, cut off or unreadable before the import began.
+  res.on('close', () => { if (!req.importStarted) req.freeImportSlot(); });
+  next();
+}
+app.post('/api/user/import', authenticateToken, takeImportSlot, express.json({ limit: '25mb' }));
 app.use(express.json());
 app.use(metricsMiddleware);
 
 // User sync/creation function for Nostr users
-async function syncUser(userInfo) {
+//
+// Page loads call this too, and a write there makes the person wait for the
+// database to save it. So outside sign-in (always = true) it only reads, unless
+// the user or their settings are missing or last_login is over an hour old.
+async function syncUser(userInfo, { always = false } = {}) {
   try {
     const pubkey = userInfo.pubkey || userInfo.id;
+
+    if (!always) {
+      const seen = await pool.query(`
+        SELECT 1 FROM users u JOIN user_settings us ON us.user_id = u.id
+        WHERE u.id = $1 AND u.last_login > NOW() - INTERVAL '1 hour'
+      `, [pubkey]);
+      if (seen.rows.length > 0) return true;
+    }
+
     console.log('Syncing Nostr user:', pubkey);
 
     // Upsert user using pubkey as primary identifier
@@ -378,7 +419,7 @@ app.post('/api/auth/verify', async (req, res) => {
       id: signedEvent.pubkey
     };
 
-    const synced = await syncUser(userInfo);
+    const synced = await syncUser(userInfo, { always: true });
     if (!synced) {
       return res.status(500).json({ error: 'Failed to sync user data' });
     }
@@ -451,6 +492,17 @@ app.get('/api/auth/token-info', authenticateToken, async (req, res) => {
   }
 });
 
+// user_settings.custom_reset_days holds weekday numbers (0 = Sunday), which the
+// reset reads; the Settings form speaks day names.
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const weekdayNumbers = (days) => (Array.isArray(days)
+  ? days.map(d => (Number.isInteger(d) ? d : WEEKDAYS.indexOf(d))).filter(n => n >= 0 && n <= 6)
+  : null);
+const withWeekdayNames = (row) => ({
+  ...row,
+  custom_reset_days: (row.custom_reset_days || []).map(n => WEEKDAYS[n]),
+});
+
 // Get current user profile and settings
 app.get('/api/user/profile', authenticateToken, async (req, res) => {
   try {
@@ -466,7 +518,7 @@ app.get('/api/user/profile', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    res.json(result.rows[0]);
+    res.json(withWeekdayNames(result.rows[0]));
   } catch (error) {
     console.error('Error fetching user profile:', error);
     res.status(500).json({ error: 'Failed to fetch user profile' });
@@ -487,8 +539,19 @@ app.put('/api/user/settings', authenticateToken, async (req, res) => {
       auto_create_tasks,
       theme,
       notification_email,
-      notification_browser
+      notification_browser,
+      preview_task_count,
+      show_completed_in_preview
     } = req.body;
+    const previewCount = toIntOrNull(preview_task_count);
+
+    if (reset_timezone) {
+      try {
+        await pool.query('SELECT NOW() AT TIME ZONE $1', [reset_timezone]);
+      } catch {
+        return res.status(400).json({ error: 'That timezone is not recognised' });
+      }
+    }
 
     const result = await pool.query(`
       UPDATE user_settings SET
@@ -501,15 +564,19 @@ app.put('/api/user/settings', authenticateToken, async (req, res) => {
         theme = COALESCE($8, theme),
         notification_email = COALESCE($9, notification_email),
         notification_browser = COALESCE($10, notification_browser),
+        preview_task_count = COALESCE($11, preview_task_count),
+        show_completed_in_preview = COALESCE($12, show_completed_in_preview),
         updated_at = NOW()
       WHERE user_id = $1
       RETURNING *
     `, [
       req.user.id, reset_enabled, reset_time, reset_timezone, reset_days,
-      custom_reset_days, auto_create_tasks, theme, notification_email, notification_browser
+      weekdayNumbers(custom_reset_days), auto_create_tasks, theme, notification_email, notification_browser,
+      previewCount === null ? null : Math.min(20, Math.max(1, previewCount)),
+      show_completed_in_preview
     ]);
 
-    res.json(result.rows[0]);
+    res.json(withWeekdayNames(result.rows[0]));
   } catch (error) {
     console.error('Error updating user settings:', error);
     res.status(500).json({ error: 'Failed to update user settings' });
@@ -577,6 +644,8 @@ app.delete('/api/push/subscribe', authenticateToken, async (req, res) => {
 app.get('/api/lists', authenticateToken, async (req, res) => {
   try {
     await syncUser(req.user);
+    // First load of a new day creates today's tasks, so the counts are right.
+    await startTodayQuietly(pool, req.user.id);
 
     const result = await pool.query(`
       SELECT l.*,
@@ -587,7 +656,8 @@ app.get('/api/lists', authenticateToken, async (req, res) => {
              END AS access
       FROM task_lists l
       LEFT JOIN task_list_shares tls ON tls.list_id = l.id AND tls.pubkey = $1
-      LEFT JOIN tasks t ON l.id = t.list_id AND DATE(t.reset_date) = CURRENT_DATE
+      CROSS JOIN LATERAL (SELECT list_day(l.id) AS day OFFSET 0) today
+      LEFT JOIN tasks t ON l.id = t.list_id AND t.reset_date = today.day
       WHERE (l.user_id = $1 OR tls.pubkey IS NOT NULL) AND l.active = true
       GROUP BY l.id, tls.permission
       ORDER BY l.sort_order, l.name
@@ -604,12 +674,14 @@ app.get('/api/lists', authenticateToken, async (req, res) => {
 app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
   try {
     const { listId } = req.params;
-    const today = new Date().toISOString().split('T')[0];
 
     const access = await listAccess(pool, listId, req.user.id);
     if (!access) {
       return res.status(404).json({ error: 'List not found' });
     }
+
+    await startTodayQuietly(pool, req.user.id, listId);
+    const today = await listDay(pool, listId);
 
     const result = await pool.query(`
       SELECT t.*,
@@ -622,6 +694,7 @@ app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
              tt.recurring_deadline,
              tt.parent_template_id,
              tt.reminder_offset_minutes,
+             tt.sort_order,
              COALESCE(
                (SELECT json_agg(json_build_object('id', l.id, 'name', l.name, 'color', l.color))
                 FROM task_template_labels ttl
@@ -724,7 +797,7 @@ app.post('/api/lists', authenticateToken, async (req, res) => {
       nextSortOrder,
       list_type || 'recurring',
       reset_enabled !== false,
-      emptyToNull(reset_time) || '06:00',
+      emptyToNull(reset_time),
       reset_days || 'daily',
       Array.isArray(custom_reset_days) ? custom_reset_days : [],
     ]);
@@ -795,13 +868,13 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
     const result = await pool.query(`
       UPDATE task_lists
       SET name               = COALESCE($1, name),
-          description        = COALESCE($2, description),
+          description        = CASE WHEN $14 THEN NULL ELSE COALESCE($2, description) END,
           icon               = COALESCE($3, icon),
           color              = COALESCE($4, color),
           sort_order         = COALESCE($5, sort_order),
           list_type          = COALESCE($6, list_type),
           reset_enabled      = COALESCE($7, reset_enabled),
-          reset_time         = COALESCE($8, reset_time),
+          reset_time         = CASE WHEN $13 THEN $8 ELSE reset_time END,
           reset_days         = COALESCE($9, reset_days),
           custom_reset_days  = COALESCE($10, custom_reset_days),
           visibility         = COALESCE($12, visibility)
@@ -820,6 +893,8 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
       Array.isArray(custom_reset_days) ? custom_reset_days : (custom_reset_days === undefined ? null : []),
       listId,
       emptyToNull(visibility),
+      reset_time !== undefined, // blank clears it: the list follows Settings
+      clears(req.body, 'description'),
     ]);
 
     if (result.rows.length === 0) {
@@ -951,14 +1026,14 @@ app.post('/api/lists/:listId/templates', authenticateToken, async (req, res) => 
     // For recurring lists: always create the instance (ON CONFLICT DO NOTHING
     // handles duplicate-day safety).
     const shouldCreate = listType !== 'completion' || !(await pool.query(
-      `SELECT 1 FROM tasks WHERE template_id = $1 AND completed_at IS NOT NULL AND DATE(reset_date) < CURRENT_DATE LIMIT 1`,
+      `SELECT 1 FROM tasks WHERE template_id = $1 AND completed_at IS NOT NULL AND reset_date < list_day(list_id) LIMIT 1`,
       [newTemplate.id]
     )).rows.length;
 
     if (shouldCreate) {
       await pool.query(`
         INSERT INTO tasks (template_id, list_id, reset_date, created_at)
-        VALUES ($1, $2, CURRENT_DATE, NOW())
+        VALUES ($1, $2, list_day($2), NOW())
         ON CONFLICT (template_id, reset_date) DO NOTHING
       `, [newTemplate.id, listId]);
     }
@@ -1171,11 +1246,11 @@ app.post('/api/user/reset', authenticateToken, async (req, res) => {
   try {
     await syncUser(req.user);
     
-    const result = await pool.query('SELECT create_user_tasks_for_today($1) as tasks_created', [req.user.id]);
+    const tasksCreated = await startToday(pool, req.user.id);
     
     res.json({ 
       message: 'Manual reset completed', 
-      tasksCreated: result.rows[0].tasks_created,
+      tasksCreated,
       date: new Date().toISOString().split('T')[0]
     });
   } catch (error) {
@@ -1192,19 +1267,13 @@ app.post('/api/admin/reset-daily', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Admin privileges required' });
     }
 
-    const result = await pool.query(`
-      SELECT user_id, create_user_tasks_for_today(user_id) as tasks_created
-      FROM users 
-      WHERE id IN (
-        SELECT user_id FROM user_settings WHERE reset_enabled = true
-      )
-    `);
-    
-    const totalTasks = result.rows.reduce((sum, row) => sum + parseInt(row.tasks_created), 0);
+    const users = await pool.query('SELECT user_id FROM user_settings WHERE reset_enabled = true');
+    let totalTasks = 0;
+    for (const { user_id } of users.rows) totalTasks += await startToday(pool, user_id);
     
     res.json({ 
       message: 'Global daily reset completed', 
-      usersProcessed: result.rows.length,
+      usersProcessed: users.rows.length,
       totalTasksCreated: totalTasks,
       date: new Date().toISOString().split('T')[0]
     });
@@ -1362,12 +1431,13 @@ app.delete('/api/labels/:labelId', authenticateToken, async (req, res) => {
 app.get('/api/templates/:templateId/subtasks', authenticateToken, async (req, res) => {
   try {
     const { templateId } = req.params;
-    const today = new Date().toISOString().split('T')[0];
 
     const { access } = await templateAccess(pool, templateId, req.user.id);
     if (!access) {
       return res.status(404).json({ error: 'Task not found' });
     }
+    const parent = await pool.query('SELECT list_id FROM task_templates WHERE id = $1', [templateId]);
+    const today = await listDay(pool, parent.rows[0].list_id);
 
     // Return sub-task templates alongside today's task instance if it exists.
     const result = await pool.query(`
@@ -1586,106 +1656,10 @@ app.post('/api/lists/:listId/transfer', authenticateToken, async (req, res) => {
 // Export all user data as JSON.
 app.get('/api/user/export', authenticateToken, async (req, res) => {
   try {
-    const userId = req.user.id;
-
-    const [lists, templates, labels, templateLabels, tasks, boards] = await Promise.all([
-      pool.query(`
-        SELECT id, name, description, icon, color, sort_order, list_type,
-               reset_enabled, reset_time, reset_days, custom_reset_days, visibility,
-               created_at
-        FROM task_lists
-        WHERE user_id = $1 AND active = true
-        ORDER BY sort_order
-      `, [userId]),
-      pool.query(`
-        SELECT tt.id, tt.list_id, tt.name, tt.description, tt.time_slot,
-               tt.estimated_minutes, tt.sort_order, tt.priority, tt.due_date,
-               tt.recurring_deadline, tt.parent_template_id, tt.reminder_offset_minutes,
-               tt.created_at
-        FROM task_templates tt
-        JOIN task_lists tl ON tl.id = tt.list_id
-        WHERE tl.user_id = $1 AND tt.active = true
-        ORDER BY tt.list_id, tt.sort_order
-      `, [userId]),
-      pool.query(
-        'SELECT id, name, color FROM labels WHERE user_id = $1 ORDER BY name',
-        [userId],
-      ),
-      pool.query(`
-        SELECT ttl.template_id, ttl.label_id
-        FROM task_template_labels ttl
-        JOIN task_templates tt ON tt.id = ttl.template_id
-        JOIN task_lists tl ON tl.id = tt.list_id
-        WHERE tl.user_id = $1
-      `, [userId]),
-      pool.query(`
-        SELECT t.template_id, t.reset_date, t.completed_at
-        FROM tasks t
-        JOIN task_lists tl ON tl.id = t.list_id
-        WHERE tl.user_id = $1
-        ORDER BY t.reset_date DESC
-        LIMIT 10000
-      `, [userId]),
-      // Board data: columns, cards, tags
-      pool.query(`
-        SELECT bc.id, bc.list_id, bc.name, bc.color, bc.sort_order, bc.collapsed, bc.is_done
-        FROM board_columns bc
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-        ORDER BY bc.list_id, bc.sort_order
-      `, [userId]),
-    ]);
-
-    const [cards, boardTags, cardTags, checklists] = await Promise.all([
-      pool.query(`
-        SELECT bc.id, bc.column_id, bc.list_id, bc.title, bc.description,
-               bc.priority, bc.due_date, bc.assignee_pubkey, bc.sort_order,
-               bc.created_at
-        FROM board_cards bc
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-        ORDER BY bc.list_id, bc.sort_order
-      `, [userId]),
-      pool.query(`
-        SELECT bt.id, bt.list_id, bt.name, bt.color
-        FROM board_tags bt
-        JOIN task_lists tl ON tl.id = bt.list_id
-        WHERE tl.user_id = $1
-      `, [userId]),
-      pool.query(`
-        SELECT bct.card_id, bct.tag_id
-        FROM board_card_tags bct
-        JOIN board_cards bc ON bc.id = bct.card_id
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-      `, [userId]),
-      pool.query(`
-        SELECT ci.card_id, ci.text, ci.done, ci.sort_order
-        FROM card_checklist_items ci
-        JOIN board_cards bc ON bc.id = ci.card_id
-        JOIN task_lists tl ON tl.id = bc.list_id
-        WHERE tl.user_id = $1
-        ORDER BY ci.card_id, ci.sort_order
-      `, [userId]),
-    ]);
-
-    const exportData = {
-      version: 1,
-      exported_at: new Date().toISOString(),
-      lists: lists.rows,
-      templates: templates.rows,
-      labels: labels.rows,
-      template_labels: templateLabels.rows,
-      task_history: tasks.rows,
-      board_columns: boards.rows,
-      board_cards: cards.rows,
-      board_tags: boardTags.rows,
-      board_card_tags: cardTags.rows,
-      board_checklists: checklists.rows,
-    };
+    const exportData = await buildExport(pool, req.user.id);
 
     res.set('Content-Type', 'application/json');
-    res.set('Content-Disposition', `attachment; filename="ritual-forge-export-${new Date().toISOString().split('T')[0]}.json"`);
+    res.set('Content-Disposition', `attachment; filename="cloistr-tasks-export-${new Date().toISOString().split('T')[0]}.json"`);
     res.json(exportData);
   } catch (error) {
     console.error('Error exporting data:', error);
@@ -1693,9 +1667,37 @@ app.get('/api/user/export', authenticateToken, async (req, res) => {
   }
 });
 
+// Values from an import file: a bad date or key is dropped, not an error.
+const importedDate = (v) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v) : null);
+const importedPubkey = (v) => (/^[0-9a-f]{64}$/.test(v) ? v : null);
+
+// The same limits the forms have, for each text field in an import file.
+const IMPORT_TEXT_LIMITS = {
+  lists: { name: 'name', description: 'long_text' },
+  templates: { name: 'name', description: 'long_text' },
+  labels: { name: 'label_name' },
+  board_columns: { name: 'name' },
+  board_tags: { name: 'name' },
+  board_cards: { title: 'title', description: 'long_text' },
+  board_comments: { body: 'long_text' },
+  board_checklists: { text: 'long_text' },
+};
+function importTooLong(data) {
+  for (const [table, fields] of Object.entries(IMPORT_TEXT_LIMITS)) {
+    for (const row of (data[table] || [])) {
+      for (const [field, limit] of Object.entries(fields)) {
+        const err = fieldTooLong(row[field], `${table} ${field}`, FIELD_LIMITS[limit]);
+        if (err) return err;
+      }
+    }
+  }
+  return null;
+}
+
 // Import user data from a JSON export.
 // Additive: creates new lists/templates alongside existing ones.
-app.post('/api/user/import', authenticateToken, async (req, res) => {
+app.post('/api/user/import', async (req, res) => {
+  req.importStarted = true;
   try {
     const userId = req.user.id;
     const data = req.body;
@@ -1703,9 +1705,15 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
     if (!data || data.version !== 1) {
       return res.status(400).json({ error: 'Invalid export format (expected version 1)' });
     }
+    const tooLong = importTooLong(data);
+    if (tooLong) return res.status(400).json(tooLong);
 
     const client = await pool.connect();
-    const stats = { lists: 0, templates: 0, labels: 0, board_columns: 0, board_cards: 0 };
+    const stats = {
+      lists: 0, templates: 0, labels: 0, labels_skipped: 0, board_columns: 0, board_cards: 0, comments: 0,
+      // Importing never invites anyone: the person shares again if they want to.
+      shares_not_restored: (data.shares || []).length,
+    };
 
     try {
       await client.query('BEGIN');
@@ -1719,16 +1727,24 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
       const tagIdMap = {};
 
       // Import labels first (templates reference them).
+      // A label the person already has is used as it is, colour included.
       for (const label of (data.labels || [])) {
-        const result = await client.query(
+        const added = await client.query(
           `INSERT INTO labels (user_id, name, color)
            VALUES ($1, $2, $3)
-           ON CONFLICT (user_id, name) DO UPDATE SET color = EXCLUDED.color
+           ON CONFLICT (user_id, name) DO NOTHING
            RETURNING id`,
           [userId, label.name, label.color],
         );
-        labelIdMap[label.id] = result.rows[0].id;
-        stats.labels++;
+        if (added.rows.length) {
+          labelIdMap[label.id] = added.rows[0].id;
+          stats.labels++;
+        } else {
+          const existing = await client.query(
+            'SELECT id FROM labels WHERE user_id = $1 AND name = $2', [userId, label.name]);
+          labelIdMap[label.id] = existing.rows[0].id;
+          stats.labels_skipped++;
+        }
       }
 
       // Import lists.
@@ -1750,7 +1766,7 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
         `, [
           list.name, list.description, list.icon || '📋', list.color || '#3b82f6',
           userId, sortOffset, list.list_type || 'recurring',
-          list.reset_enabled !== false, list.reset_time || '06:00',
+          list.reset_enabled !== false, list.reset_time || null,
           list.reset_days || 'daily',
           Array.isArray(list.custom_reset_days) ? list.custom_reset_days : [],
         ]);
@@ -1855,6 +1871,22 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
         );
       }
 
+      // Task history. Without it, finished tasks in a completion list come back.
+      // Dates after today are skipped: they would hold the list on a future day.
+      const history = (data.task_history || []).filter(h => templateIdMap[h.template_id]
+        && importedDate(h.reset_date) && String(h.reset_date).slice(0, 10) <= new Date().toISOString().slice(0, 10));
+      await client.query(`
+        INSERT INTO tasks (template_id, list_id, reset_date, completed_at)
+        SELECT h.template_id, tt.list_id, h.day, h.done
+        FROM unnest($1::int[], $2::date[], $3::timestamp[]) AS h(template_id, day, done)
+        JOIN task_templates tt ON tt.id = h.template_id
+        ON CONFLICT (template_id, reset_date) DO NOTHING
+      `, [
+        history.map(h => templateIdMap[h.template_id]),
+        history.map(h => String(h.reset_date).slice(0, 10)),
+        history.map(h => importedDate(h.completed_at)),
+      ]);
+
       // Import board cards.
       for (const card of (data.board_cards || [])) {
         const newListId = listIdMap[card.list_id];
@@ -1863,14 +1895,16 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
         const result = await client.query(`
           INSERT INTO board_cards (
             column_id, list_id, title, description, priority, due_date,
-            author_pubkey, assignee_pubkey, sort_order
+            author_pubkey, assignee_pubkey, sort_order, imported_author_pubkey, created_at
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamp, NOW()))
           RETURNING id
         `, [
           newColumnId, newListId, card.title, card.description,
           card.priority || 3, card.due_date,
           userId, card.assignee_pubkey, card.sort_order,
+          // Set on every imported card, so each one can be marked as imported.
+          importedPubkey(card.author_pubkey) || userId, importedDate(card.created_at),
         ]);
         cardIdMap[card.id] = result.rows[0].id;
         stats.board_cards++;
@@ -1897,6 +1931,32 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
         );
       }
 
+      // Import comments, oldest first so a reply finds its parent. A file can
+      // claim anything, so the importer is the author and the original writer
+      // is kept as the unverified label shown beside it. Every comment is marked,
+      // above all those the file gives to the importer: whoever made the file may
+      // have put words in their mouth.
+      const commentIdMap = {};
+      for (const c of (data.board_comments || [])) {
+        const newListId = listIdMap[c.list_id];
+        const newCardId = c.card_id == null ? null : cardIdMap[c.card_id];
+        if (!newListId || newCardId === undefined || !c.body) continue;
+        const writer = importedPubkey(c.author_pubkey);
+        const label = `imported${writer ? `, by ${nip19.npubEncode(writer)}` : ''}${c.author_label ? ` (${c.author_label})` : ''}`;
+        const result = await client.query(`
+          INSERT INTO card_comments (
+            list_id, card_id, parent_comment_id, author_pubkey, author_label, body, created_at
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::timestamp, NOW()))
+          RETURNING id
+        `, [
+          newListId, newCardId, commentIdMap[c.parent_comment_id] || null, userId,
+          label.slice(0, 100), c.body, importedDate(c.created_at),
+        ]);
+        commentIdMap[c.id] = result.rows[0].id;
+        stats.comments++;
+      }
+
       await client.query('COMMIT');
       res.json({ message: 'Import completed', stats });
     } catch (err) {
@@ -1908,6 +1968,8 @@ app.post('/api/user/import', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Error importing data:', error);
     res.status(500).json({ error: 'Failed to import data' });
+  } finally {
+    req.freeImportSlot();
   }
 });
 
@@ -2129,7 +2191,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
       `, [listId]),
       pool.query(`
         SELECT id, column_id, title, description, priority, due_date,
-               author_pubkey, assignee_pubkey, sort_order,
+               author_pubkey, imported_author_pubkey, assignee_pubkey, sort_order,
                external_id, external_source, created_at, updated_at
         FROM board_cards
         WHERE list_id = $1
@@ -2347,6 +2409,24 @@ app.delete('/api/boards/:listId/columns/:columnId', authenticateToken, async (re
 
 // ── Board cards (write access for CUD) ──────────────────────────────────
 
+// Emptying a field takes an explicit { clear: ['dueDate'] }. A blank value alone
+// keeps what is stored, as it always has: a page sends blanks for fields that
+// were empty when it loaded, and must not wipe what someone has added since.
+const clears = (body, field) => Array.isArray(body.clear) && body.clear.includes(field);
+
+// Who a card is assigned to is stored as a hex key. People paste npubs: stored as
+// typed, one never matched the person, so the card was missing from their own
+// cards and from the assignee filter.
+function assigneeKey(value) {
+  const key = typeof value === 'string' ? value.trim() : value;
+  if (typeof key !== 'string' || !key.startsWith('npub1')) return { key: emptyToNull(key) };
+  try {
+    return { key: nip19.decode(key).data };
+  } catch {
+    return { error: 'That npub is not valid. Check that it was copied in full.' };
+  }
+}
+
 app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
   try {
     const { listId } = req.params;
@@ -2358,6 +2438,8 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
             assigneePubkey, externalId, externalSource } = req.body;
     if (!columnId) return res.status(400).json({ error: 'columnId is required' });
     if (!title || !title.trim()) return res.status(400).json({ error: 'Card title is required' });
+    const assignee = assigneeKey(assigneePubkey);
+    if (assignee.error) return res.status(400).json({ error: assignee.error });
     const titleErr = fieldTooLong(title, 'title', FIELD_LIMITS.title);
     if (titleErr) return res.status(400).json(titleErr);
 
@@ -2383,7 +2465,7 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
     `, [
       columnId, listId, title.trim(), emptyToNull(description),
       toIntOrNull(priority) || 3, emptyToNull(dueDate),
-      req.user.id, emptyToNull(assigneePubkey),
+      req.user.id, assignee.key,
       sortResult.rows[0].next,
       emptyToNull(externalId), emptyToNull(externalSource),
     ]);
@@ -2452,8 +2534,11 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     if (!hasAccess(access, 'write')) return res.status(403).json({ error: 'Card update requires write access' });
 
     const { title, description, priority, dueDate, assigneePubkey, sortOrder } = req.body;
+    const assignee = assigneeKey(assigneePubkey);
+    if (assignee.error) return res.status(400).json({ error: assignee.error });
 
     if (title !== undefined) {
+      if (!String(title ?? '').trim()) return res.status(400).json({ error: 'Card title is required' });
       const titleErr = fieldTooLong(title, 'title', FIELD_LIMITS.title);
       if (titleErr) return res.status(400).json(titleErr);
     }
@@ -2461,21 +2546,22 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     const result = await pool.query(`
       UPDATE board_cards
       SET title           = COALESCE($1, title),
-          description     = COALESCE($2, description),
+          description     = CASE WHEN $9  THEN NULL ELSE COALESCE($2, description) END,
           priority        = COALESCE($3, priority),
-          due_date        = COALESCE($4, due_date),
-          assignee_pubkey = COALESCE($5, assignee_pubkey),
+          due_date        = CASE WHEN $10 THEN NULL ELSE COALESCE($4, due_date) END,
+          assignee_pubkey = CASE WHEN $11 THEN NULL ELSE COALESCE($5, assignee_pubkey) END,
           sort_order      = COALESCE($6, sort_order)
       WHERE id = $7 AND list_id = $8
       RETURNING *
     `, [
       title === undefined ? null : String(title).trim(),
-      description === undefined ? null : emptyToNull(description),
+      emptyToNull(description),
       toIntOrNull(priority),
-      dueDate === undefined ? null : emptyToNull(dueDate),
-      assigneePubkey === undefined ? null : emptyToNull(assigneePubkey),
+      emptyToNull(dueDate),
+      assignee.key,
       toIntOrNull(sortOrder),
       cardId, listId,
+      clears(req.body, 'description'), clears(req.body, 'dueDate'), clears(req.body, 'assigneePubkey'),
     ]);
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Card not found' });
@@ -3218,6 +3304,9 @@ app.use((error, req, res, next) => {
   // the per-field checks for any bounded column the migration did not widen.
   if (error.code === '22001') {
     return res.status(400).json({ error: 'A value was too long for its column' });
+  }
+  if (error.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'That is too large to send' });
   }
   console.error('Unhandled error:', error);
   res.status(500).json({ error: 'Internal server error' });

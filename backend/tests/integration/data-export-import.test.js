@@ -34,6 +34,9 @@ beforeAll(async () => {
   setPool(pool);
   request = supertest(app);
 
+  // Start clean when the database is reused between runs.
+  await pool.query('DELETE FROM labels WHERE user_id = ANY($1)', [[USER_A, USER_B]]);
+
   for (const pubkey of [USER_A, USER_B]) {
     await pool.query(`
       INSERT INTO users (id, pubkey, last_login)
