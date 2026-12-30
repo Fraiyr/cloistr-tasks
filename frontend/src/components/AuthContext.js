@@ -100,6 +100,12 @@ export const AuthProvider = ({ children }) => {
   const signedInAtRef = useRef(null);
   const signedOutSince = () => signedOutAt() > (mineRef.current ? signedInAtRef.current : savedSignInTime());
 
+  // Who Cloistr as a whole is signed in as: the connected key, or while that is
+  // still connecting, the one the shared sign-in names. Null if there is none.
+  const activeKeyRef = useRef(null);
+  activeKeyRef.current = authState.activePubkey;
+  const sharedPerson = () => activeKeyRef.current || getActivePubkeyCookie() || getSharedSession()?.pubkey || null;
+
   const refreshTimerRef = useRef(null);
   const retriesRef = useRef(0);
   // Stable ref to the current signer so retrySignerAuth (exposed on context)
@@ -269,6 +275,11 @@ export const AuthProvider = ({ children }) => {
 
       retriesRef.current = 0;
       setServerUnreachable(false);
+      // Left by somebody who used this browser before. Not shown, not even until
+      // the shared sign-in connects; not removed, another tab may still be theirs.
+      const now = sharedPerson();
+      if (now && data.user?.pubkey && now !== data.user.pubkey) return false;
+
       // Unless somebody else signed in in another tab while this one asked.
       if (data.user?.pubkey && localStorage.getItem('access_token') === storedToken) {
         localStorage.setItem('user_pubkey', data.user.pubkey);

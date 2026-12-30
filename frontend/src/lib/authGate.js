@@ -62,7 +62,9 @@ export function resolveAuthView({
     return 'restore-gate';
   }
 
-  if (loading || initializing || isResolving) {
+  // Tasks' own sign-in is enough to show Tasks. It has been checked, and against
+  // the shared sign-in too; a slow signer must not keep anybody waiting.
+  if (loading || initializing || (isResolving && !isAuthenticated)) {
     // A returning user with a shared session gets the suite-wide affordance.
     // A genuinely signed-out visitor must NOT be told they are being signed in.
     return hasSharedSession && !isAuthenticated ? 'restore-gate' : 'loading';
