@@ -179,12 +179,12 @@ describe('signing out of Tasks on all devices', () => {
     const renewed = (await renew(extension)).body.access_token;
     const old = jwt.sign({ pubkey: pk, n: 2 }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const somebody = jwt.sign({ pubkey: 'f'.repeat(64) }, process.env.JWT_SECRET, { expiresIn: '1h' });
-    const push = (token, n) => call('post', '/push/subscribe', token).send({ endpoint: 'https://push.example/' + n, keys: { p256dh: 'k', auth: 'a' } });
+    const push = (token, n) => call('post', '/push/subscribe', token).send({ endpoint: 'https://renewal.push.example/' + n, keys: { p256dh: 'k', auth: 'a' } });
     expect((await push(signer, 1)).status).toBe(201);
     expect((await push(somebody, 2)).status).toBe(201);
     expect((await everywhere(extension)).status).toBe(204);
-    const left = await pool.query("DELETE FROM push_subscriptions WHERE endpoint LIKE 'https://push.example/%' RETURNING endpoint");
-    expect(left.rows).toEqual([{ endpoint: 'https://push.example/2' }]); // no more notifications there either
+    const left = await pool.query("DELETE FROM push_subscriptions WHERE endpoint LIKE 'https://renewal.push.example/%' RETURNING endpoint");
+    expect(left.rows).toEqual([{ endpoint: 'https://renewal.push.example/2' }]); // no more notifications there either
     for (const t of [extension, renewed, signer, old]) {
       expect(await works(t)).toBe(false);
       expect((await renew(t, COOKIE)).status).toBe(401);
