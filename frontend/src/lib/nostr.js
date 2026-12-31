@@ -47,6 +47,8 @@ export function createAuthEvent(pubkey, challenge, nonce) {
     kind: 27235, // NIP-98 HTTP Auth event kind
     created_at: Math.floor(Date.now() / 1000),
     tags: [
+      ['u', window.location.origin + '/api/auth/verify'],
+      ['method', 'POST'],
       ['challenge', challenge],
       ['nonce', nonce]
     ],

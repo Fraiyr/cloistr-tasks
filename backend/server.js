@@ -12,7 +12,7 @@ import { initializeDatabase, createPool, createAppPool } from './database/init.j
 import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
 import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
 import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js';
-import { authenticateTokenOrNip98 } from './middleware/nip98.js';
+import { authenticateTokenOrNip98, checkAddress } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
 import { buildExport } from './lib/dataExport.js';
@@ -112,6 +112,13 @@ const httpRequestsTotal = new promClient.Counter({
   labelNames: ['method', 'route', 'status_code']
 });
 register.registerMetric(httpRequestsTotal);
+
+const signInsWithoutAddress = new promClient.Counter({
+  name: 'tasks_sign_ins_without_address_total',
+  help: 'Sign-in events without the NIP-98 tags u and method',
+  labelNames: ['from'],
+  registers: [register],
+});
 
 const activeConnections = new promClient.Gauge({
   name: 'http_active_connections',
@@ -384,6 +391,13 @@ app.post('/api/auth/verify', async (req, res) => {
     if (!isValidSignature) {
       return res.status(401).json({ error: 'Invalid signature' });
     }
+
+    // NIP-98: the event says which address and method it is for.
+    const forAddress = checkAddress(signedEvent, req);
+    if (forAddress === 'wrong') {
+      return res.status(401).json({ error: 'This sign-in is for another address' });
+    }
+    if (forAddress === 'missing') signInsWithoutAddress.inc({ from: req.get('sec-fetch-mode') ? 'page' : 'other' });
 
     // Parse challenge from event content
     let challengeData;
