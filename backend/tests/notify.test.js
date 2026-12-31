@@ -132,7 +132,7 @@ describe('notifyBoardContributors — configured', () => {
     expect(JSON.parse(payload)).toEqual({
       title: 'New card',
       body: 'Something happened',
-      url: '/boards/7',
+      url: '/list/7',
     });
   });
 

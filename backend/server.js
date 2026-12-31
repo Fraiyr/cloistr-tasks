@@ -539,6 +539,7 @@ app.post('/api/auth/logout-everywhere', authenticateToken, async (req, res) => {
        ON CONFLICT (pubkey) DO UPDATE SET not_before = GREATEST(sign_in_cutoffs.not_before, EXCLUDED.not_before)`,
       [req.user.pubkey],
     );
+    await pool.query('DELETE FROM push_subscriptions WHERE user_pubkey = $1', [req.user.pubkey]);
     res.status(204).end();
   } catch (error) {
     console.error('Sign-out on all devices failed:', error);

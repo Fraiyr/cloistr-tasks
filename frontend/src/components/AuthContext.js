@@ -20,6 +20,7 @@ import {
 } from '../lib/nostr';
 import { clearViews } from '../lib/listView';
 import { retryAfterMs } from '../lib/retryAfter';
+import { stopPushHere } from '../lib/push';
 
 const AuthContext = createContext(null);
 
@@ -143,6 +144,8 @@ export const AuthProvider = ({ children }) => {
   // worth nothing. If that does not arrive, the token still runs out by itself.
   const endOnServer = useCallback((ended) => {
     if (!ended) return;
+    // Notifications name cards, and the next person here must not see them.
+    stopPushHere().catch(() => {});
     fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${ended}` }, keepalive: true })
       .catch(() => {});
   }, [API_BASE]);

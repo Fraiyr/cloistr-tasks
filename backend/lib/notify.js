@@ -82,7 +82,7 @@ export async function notifyBoardContributors(pool, listId, actorPubkey, title, 
 
     // Keep the payload small (title/body/url only) — push services cap
     // message size, and a fat payload is unnecessary for a notification.
-    const payload = JSON.stringify({ title, body, url: `/boards/${listId}` });
+    const payload = JSON.stringify({ title, body, url: `/list/${listId}` });
 
     await Promise.all(subsResult.rows.map((sub) => sendOne(pool, sub, payload)));
   } catch (error) {

@@ -146,3 +146,14 @@ export async function getActiveSubscription() {
   if (!registration) return null;
   return registration.pushManager.getSubscription();
 }
+
+/**
+ * Stop notifications in this browser, for signing out. Needs no answer from the
+ * Tasks server: the push service refuses the next one, and the server then
+ * forgets the subscription.
+ */
+export async function stopPushHere() {
+  if (!isPushSupported()) return;
+  const registration = await navigator.serviceWorker.getRegistration(SW_URL);
+  await (await registration?.pushManager.getSubscription())?.unsubscribe();
+}
