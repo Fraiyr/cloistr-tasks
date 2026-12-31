@@ -11,6 +11,7 @@ import { vi } from 'vitest';
 vi.mock('@cloistr/auth', () => ({ useNostrAuth: () => ({ authState: {}, signer: null }) }));
 vi.mock('@cloistr/ui', () => ({
   withSignerRetry: (f) => f(), saveSharedSession: () => {}, renewSession: () => {}, clearSharedSession: () => {},
+  signedOutAt: () => 0, onSignedOutElsewhere: () => () => {},
 }));
 vi.mock('../lib/nostr', () => ({
   hasNostrExtension: () => false, waitForNostrExtension: () => new Promise(() => {}), formatPubkey: (p) => p,

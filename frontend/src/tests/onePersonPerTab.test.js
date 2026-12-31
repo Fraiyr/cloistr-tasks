@@ -163,6 +163,10 @@ test('Ben signs out in the other tab: Anna stays', async () => {
   await otherTab(() => save('ben', BEN));
   await otherTab(signOutThere);
   expect(screen.getByText('Anna')).toBeTruthy();
+  await renewalDue();
+  await press('Save');
+  expect(lists()).toEqual(['anna-2']);
+  expect(localStorage.getItem('access_token')).toBeNull(); // and saves nothing: Anna is signed in in this tab only
 });
 
 describe('switching account in the header', () => {

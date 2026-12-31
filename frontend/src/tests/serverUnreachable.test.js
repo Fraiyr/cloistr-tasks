@@ -16,6 +16,7 @@ vi.mock('@cloistr/auth', () => ({ useNostrAuth: () => ({ authState: {}, signer: 
 vi.mock('@cloistr/ui', () => ({
   withSignerRetry: (f) => f(), saveSharedSession: () => {}, renewSession: () => {},
   clearSharedSession: () => { shared.cleared++; },
+  signedOutAt: () => 0, onSignedOutElsewhere: () => () => {},
 }));
 vi.mock('@cloistr/ui/styles', () => ({}));
 vi.mock('@cloistr/ui/components', () => {
