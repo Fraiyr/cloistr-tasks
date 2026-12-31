@@ -107,6 +107,10 @@ export const AuthProvider = ({ children }) => {
   activeKeyRef.current = authState.activePubkey;
   const sharedPerson = () => activeKeyRef.current || getActivePubkeyCookie() || getSharedSession()?.pubkey || null;
 
+  // The server ended the sign-in, not the person: the connected key signs in again.
+  const [refusals, setRefusals] = useState(0);
+  const refusalsSeenRef = useRef(0);
+
   const refreshTimerRef = useRef(null);
   const retriesRef = useRef(0);
   // Stable ref to the current signer so retrySignerAuth (exposed on context)
@@ -149,6 +153,11 @@ export const AuthProvider = ({ children }) => {
     fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${ended}` }, keepalive: true })
       .catch(() => {});
   }, [API_BASE]);
+
+  const refusedByServer = useCallback(() => {
+    clearAuth();
+    setRefusals(n => n + 1);
+  }, [clearAuth]);
 
   // Schedule token refresh
   const scheduleTokenRefresh = useCallback((expiryTime) => {
@@ -202,7 +211,7 @@ export const AuthProvider = ({ children }) => {
       if (!response.ok) {
         console.error('Token refresh failed:', response.status);
         if (signInRefused(response) || await isSomebodyElse(response)) {
-          clearAuth();
+          refusedByServer();
           return 'refused';
         }
         tryAgainLater(refreshToken, response);
@@ -240,7 +249,7 @@ export const AuthProvider = ({ children }) => {
       tryAgainLater(refreshToken);
       return 'busy';
     }
-  }, [API_BASE, clearAuth, scheduleTokenRefresh, tryAgainLater]);
+  }, [API_BASE, clearAuth, refusedByServer, scheduleTokenRefresh, tryAgainLater]);
 
   // Validate existing token on load
   const validateToken = useCallback(async () => {
@@ -281,7 +290,7 @@ export const AuthProvider = ({ children }) => {
 
       if (!response.ok && !signInRefused(response)) return unreachable(response);
       if (!response.ok) {
-        clearAuth();
+        refusedByServer();
         return false;
       }
 
@@ -309,7 +318,7 @@ export const AuthProvider = ({ children }) => {
       console.error('Token validation error:', error);
       return unreachable();
     }
-  }, [API_BASE, clearAuth, endOnServer, scheduleTokenRefresh, tryAgainLater]);
+  }, [API_BASE, clearAuth, refusedByServer, endOnServer, scheduleTokenRefresh, tryAgainLater]);
 
   // Sign in again with what is saved.
   const retryConnection = useCallback(async () => {
@@ -528,7 +537,7 @@ export const AuthProvider = ({ children }) => {
         if (signInRefused(response)) {
           const refusal = await response.clone().json().catch(() => ({}));
           if (refusal.action === 'login_required') {
-            clearAuth();
+            refusedByServer();
             throw new Error('Session expired. Please log in again.');
           }
         }
@@ -536,7 +545,7 @@ export const AuthProvider = ({ children }) => {
 
       if (await isSomebodyElse(response)) {
         // Nothing was done. This tab holds another person's token, so it is over.
-        clearAuth();
+        refusedByServer();
         throw new Error('Another account is signed in here. Please sign in again.');
       }
 
@@ -545,7 +554,7 @@ export const AuthProvider = ({ children }) => {
       console.error('API call error:', error);
       throw error;
     }
-  }, [API_BASE, getAuthHeaders, clearAuth, refreshToken, user?.pubkey]);
+  }, [API_BASE, getAuthHeaders, refusedByServer, refreshToken, user?.pubkey]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -632,8 +641,16 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const newPubkey = authState.activePubkey;
 
+    // Signed out: whoever connects next is new here, the same person included.
+    if (!newPubkey) activePubkeyRef.current = null;
+
     // Not connected or no signer yet — nothing to re-scope
     if (!newPubkey || !activeSigner) return;
+
+    if (refusals !== refusalsSeenRef.current) {
+      refusalsSeenRef.current = refusals;
+      activePubkeyRef.current = null;
+    }
 
     // Already signed in to tasks with this key — leave it alone.
     if (mineRef.current?.pubkey === newPubkey) {
@@ -704,7 +721,7 @@ export const AuthProvider = ({ children }) => {
       // Roll back ref so the next activePubkey change can retry
       activePubkeyRef.current = prevPubkey;
     });
-  }, [authState.activePubkey, activeSigner, loginWithSigner, retryConnection]);
+  }, [authState.activePubkey, activeSigner, loginWithSigner, retryConnection, refusals]);
 
   const value = {
     user,
