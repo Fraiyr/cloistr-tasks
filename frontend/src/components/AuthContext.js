@@ -145,7 +145,7 @@ export const AuthProvider = ({ children }) => {
   const endOnServer = useCallback((ended) => {
     if (!ended) return;
     // Notifications name cards, and the next person here must not see them.
-    stopPushHere().catch(() => {});
+    stopPushHere(ended).catch(() => {});
     fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${ended}` }, keepalive: true })
       .catch(() => {});
   }, [API_BASE]);

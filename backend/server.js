@@ -483,6 +483,8 @@ app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
     const live = asksSigner(req.session) ? await signerSession(req, req.user.pubkey) : null;
     const next = renewal(req.session, live);
     if (next.refused) {
+      // The signer has ended it: so do we, its notifications included.
+      if (req.session.signer) await endSession(req.session.id);
       return res.status(401).json({ error: 'Please sign in again', action: 'login_required' });
     }
     if (next.later) {
@@ -517,15 +519,19 @@ setSessionEnded(async ({ id, pubkey, began }) => (await pool.query(
   [id, pubkey, began],
 )).rowCount > 0);
 
+async function endSession(id) {
+  await pool.query('DELETE FROM ended_sessions WHERE until < NOW()');
+  await pool.query(
+    `INSERT INTO ended_sessions (session_id, until) VALUES ($1, NOW() + make_interval(secs => $2))
+     ON CONFLICT (session_id) DO NOTHING`,
+    [id, MAX_SESSION_SECONDS + 24 * 3600],
+  );
+}
+
 // Sign out: this token and every one renewed from the same sign-in stop working.
 app.post('/api/auth/logout', authenticateToken, async (req, res) => {
   try {
-    await pool.query('DELETE FROM ended_sessions WHERE until < NOW()');
-    await pool.query(
-      `INSERT INTO ended_sessions (session_id, until) VALUES ($1, NOW() + make_interval(secs => $2))
-       ON CONFLICT (session_id) DO NOTHING`,
-      [req.session.id, MAX_SESSION_SECONDS + 24 * 3600],
-    );
+    await endSession(req.session.id);
     res.status(204).end();
   } catch (error) {
     console.error('Sign-out error:', error);
@@ -679,13 +685,15 @@ app.post('/api/push/subscribe', authenticateToken, async (req, res) => {
     }
 
     await pool.query(`
-      INSERT INTO push_subscriptions (user_pubkey, endpoint, p256dh, auth)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO push_subscriptions (user_pubkey, endpoint, p256dh, auth, session_id, signed_in_at)
+      VALUES ($1, $2, $3, $4, $5, to_timestamp($6))
       ON CONFLICT (endpoint) DO UPDATE SET
         user_pubkey = EXCLUDED.user_pubkey,
         p256dh = EXCLUDED.p256dh,
-        auth = EXCLUDED.auth
-    `, [req.user.id, endpoint, keys.p256dh, keys.auth]);
+        auth = EXCLUDED.auth,
+        session_id = EXCLUDED.session_id,
+        signed_in_at = EXCLUDED.signed_in_at
+    `, [req.user.id, endpoint, keys.p256dh, keys.auth, req.session.id, req.session.began]);
 
     res.status(201).json({ success: true });
   } catch (error) {

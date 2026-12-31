@@ -10,6 +10,7 @@ import DragDropList from './DragDropList';
 import LabelManager from './LabelManager';
 import BoardView from './BoardView';
 import { isSharedList, shareLabel, canWriteList } from '../lib/accessHelpers';
+import NotificationsOffBar from './NotificationsOffBar';
 import { registerServiceWorkerIfGranted } from '../lib/push';
 import { serviceConfig } from '../lib/serviceConfig';
 import {
@@ -670,6 +671,7 @@ function AuthenticatedApp() {
         <UserSettings
           onClose={() => setShowSettings(false)}
           apiCall={apiCall}
+          pubkey={user?.pubkey}
           logout={logout}
           userSettings={userSettings}
           setUserSettings={setUserSettings}
@@ -685,6 +687,8 @@ function AuthenticatedApp() {
           onClose={() => setShowLabelManager(false)}
         />
       )}
+
+      <NotificationsOffBar pubkey={user?.pubkey} apiCall={apiCall} />
 
       {undoLists.length > 0 && (
         <div className="undo-toast" role="status">

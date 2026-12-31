@@ -73,21 +73,35 @@ export async function notifyBoardContributors(pool, listId, actorPubkey, title, 
 
     if (recipients.length === 0) return;
 
-    const subsResult = await pool.query(
-      'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_pubkey = ANY($1)',
-      [recipients],
-    );
-
-    if (subsResult.rows.length === 0) return;
+    const subs = await subscriptionsFor(pool, recipients);
+    if (subs.length === 0) return;
 
     // Keep the payload small (title/body/url only) — push services cap
     // message size, and a fat payload is unnecessary for a notification.
     const payload = JSON.stringify({ title, body, url: `/list/${listId}` });
 
-    await Promise.all(subsResult.rows.map((sub) => sendOne(pool, sub, payload)));
+    await Promise.all(subs.map((sub) => sendOne(pool, sub, payload)));
   } catch (error) {
     console.error('notifyBoardContributors error:', error);
   }
+}
+
+/**
+ * Where to reach these people. Notifications last as long as the sign-in that
+ * turned them on: not after signing out of it or on all devices, and 30 days at
+ * most, like the sign-in itself.
+ */
+export async function subscriptionsFor(pool, pubkeys) {
+  const { rows } = await pool.query(`
+    SELECT p.id, p.endpoint, p.p256dh, p.auth
+    FROM push_subscriptions p
+    WHERE p.user_pubkey = ANY($1)
+      AND COALESCE(p.signed_in_at, p.created_at) > NOW() - INTERVAL '30 days'
+      AND NOT EXISTS (SELECT 1 FROM ended_sessions e WHERE e.session_id = p.session_id)
+      AND NOT EXISTS (SELECT 1 FROM sign_in_cutoffs c
+        WHERE c.pubkey = p.user_pubkey AND c.not_before >= COALESCE(p.signed_in_at, p.created_at))
+  `, [pubkeys]);
+  return rows;
 }
 
 async function sendOne(pool, sub, payload) {

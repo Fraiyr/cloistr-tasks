@@ -6,6 +6,7 @@ import {
   getPermissionState,
   getActiveSubscription,
   subscribeToPush,
+  claimPush,
   unsubscribeFromPush,
 } from '../lib/push';
 import { useEscapeKey } from '../lib/escapeKey';
@@ -17,7 +18,7 @@ function timezoneOptions(saved) {
   return [...new Set([saved, here, 'UTC', ...all])].filter(Boolean);
 }
 
-function UserSettings({ onClose, apiCall, logout, userSettings, setUserSettings, onSettingsUpdate }) {
+function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserSettings, onSettingsUpdate }) {
   const [localSettings, setLocalSettings] = useState({
     previewTaskCount: 5,
     showCompletedInPreview: true,
@@ -173,6 +174,7 @@ function UserSettings({ onClose, apiCall, logout, userSettings, setUserSettings,
     setPushError(null);
     try {
       await subscribeToPush(apiCall);
+      await claimPush(pubkey, apiCall);
       setPushEnabled(true);
       setPushPermission(getPermissionState());
     } catch (e) {
@@ -560,7 +562,8 @@ function UserSettings({ onClose, apiCall, logout, userSettings, setUserSettings,
                 Sign out of Tasks on all devices
               </button>
               <small style={{ color: 'var(--text-secondary)' }}>
-                Ends every sign-in to Tasks made so far, also in browsers you no longer have. A device that is
+                Ends every sign-in to Tasks made so far, also in browsers you no longer have, and stops
+                notifications everywhere. A device that is
                 still signed in to Cloistr can open Tasks again, so if you lost one, sign out everywhere in
                 your Cloistr account too. That alone can take up to 24 hours to reach Tasks; this does not wait.
               </small>

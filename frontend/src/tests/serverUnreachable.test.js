@@ -33,7 +33,7 @@ vi.mock('../lib/nostr', () => ({
 }));
 vi.mock('../lib/useRelayReconnect', () => ({ useRelayReconnect: () => {} }));
 vi.mock('../lib/serviceConfig', () => ({ serviceConfig: { signerUrl: 'https://signer.test' } }));
-vi.mock('../lib/push', () => ({ registerServiceWorkerIfGranted: async () => {} }));
+vi.mock('../lib/push', () => ({ claimPush: async () => {}, pushWasStoppedFor: () => false, registerServiceWorkerIfGranted: async () => {} }));
 vi.mock('../components/LoginScreen', () => ({ default: () => 'sign-in screen' }));
 
 import App from '../App';

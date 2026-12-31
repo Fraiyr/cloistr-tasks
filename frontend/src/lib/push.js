@@ -147,13 +147,44 @@ export async function getActiveSubscription() {
   return registration.pushManager.getSubscription();
 }
 
+// Whose notifications these are, as "<pubkey> <sign-in>".
+const PUSH_FOR = 'push_for';
+const PUSH_STOPPED_FOR = 'push_stopped_for';
+const claims = (token) => { try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { return {}; } };
+const owner = () => (localStorage.getItem(PUSH_FOR) || '').split(' ')[0] || null;
+
 /**
- * Stop notifications in this browser, for signing out. Needs no answer from the
- * Tasks server: the push service refuses the next one, and the server then
+ * Stop notifications in this browser: `token`'s person signs out, or without a
+ * token nobody is signed in. Somebody else's are left alone. Needs no answer from
+ * the Tasks server: the push service refuses the next one, and the server then
  * forgets the subscription.
  */
-export async function stopPushHere() {
-  if (!isPushSupported()) return;
-  const registration = await navigator.serviceWorker.getRegistration(SW_URL);
-  await (await registration?.pushManager.getSubscription())?.unsubscribe();
+export async function stopPushHere(token) {
+  const whose = owner();
+  if (token && whose && claims(token).pubkey !== whose) return;
+  const subscription = await getActiveSubscription();
+  if (!subscription) return;
+  await subscription.unsubscribe();
+  if (whose) localStorage.setItem(PUSH_STOPPED_FOR, whose);
+  localStorage.removeItem(PUSH_FOR);
 }
+
+/**
+ * This browser's notifications, if it has any, are this person's. They end with
+ * the sign-in that the server knows them by, so a new one is told to it.
+ */
+export async function claimPush(pubkey, apiCall) {
+  const whose = owner();
+  if (whose && whose !== pubkey) return;
+  const subscription = await getActiveSubscription();
+  if (!subscription) return;
+  const mine = `${pubkey} ${claims(localStorage.getItem('access_token') || '').sid || ''}`;
+  if (localStorage.getItem(PUSH_FOR) === mine) return;
+  const { endpoint, keys } = subscription.toJSON();
+  const saved = await apiCall('/push/subscribe', { method: 'POST', body: JSON.stringify({ endpoint, keys }) });
+  if (saved.ok) localStorage.setItem(PUSH_FOR, mine);
+}
+
+/** Did a sign-out here stop this person's notifications, and are they yet to answer? */
+export const pushWasStoppedFor = (pubkey) => localStorage.getItem(PUSH_STOPPED_FOR) === pubkey;
+export const answeredPushStopped = () => localStorage.removeItem(PUSH_STOPPED_FOR);
