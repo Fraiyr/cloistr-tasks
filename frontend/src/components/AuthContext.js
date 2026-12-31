@@ -128,6 +128,14 @@ export const AuthProvider = ({ children }) => {
     setServerUnreachable(false);
   }, []);
 
+  // Signing out ends the sign-in on the server too, so a copy of the token is
+  // worth nothing. If that does not arrive, the token still runs out by itself.
+  const endOnServer = useCallback((ended) => {
+    if (!ended) return;
+    fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${ended}` }, keepalive: true })
+      .catch(() => {});
+  }, [API_BASE]);
+
   // Schedule token refresh
   const scheduleTokenRefresh = useCallback((expiryTime) => {
     if (refreshTimerRef.current) {
@@ -232,6 +240,7 @@ export const AuthProvider = ({ children }) => {
     const savedAt = storedToken ? savedSignInTime() : null;
 
     if (!storedToken || !storedExpiry || signedOutAt() > savedAt) {
+      endOnServer(storedToken);
       clearAuth();
       return false;
     }
@@ -278,7 +287,7 @@ export const AuthProvider = ({ children }) => {
       console.error('Token validation error:', error);
       return unreachable();
     }
-  }, [API_BASE, clearAuth, scheduleTokenRefresh, tryAgainLater]);
+  }, [API_BASE, clearAuth, endOnServer, scheduleTokenRefresh, tryAgainLater]);
 
   // Sign in again with what is saved.
   const retryConnection = useCallback(async () => {
@@ -309,8 +318,11 @@ export const AuthProvider = ({ children }) => {
   // Signed out in another Cloistr app, now or while Tasks was closed.
   useEffect(() => {
     if (!token) return undefined;
-    return onSignedOutElsewhere(() => (mineRef.current ? signedInAtRef.current : null), clearAuth);
-  }, [token, clearAuth]);
+    return onSignedOutElsewhere(() => (mineRef.current ? signedInAtRef.current : null), () => {
+      endOnServer(mineRef.current?.token);
+      clearAuth();
+    });
+  }, [token, clearAuth, endOnServer]);
 
   // Signed out in another tab: signed out here too. Only if it was this person
   // who signed out there.
@@ -415,9 +427,10 @@ export const AuthProvider = ({ children }) => {
     clearViews();
     console.log('Logging out');
     clearSharedSession();
+    new Set([mineRef.current?.token, localStorage.getItem('access_token')]).forEach(endOnServer);
     ['access_token', 'token_expiry', 'user_pubkey', 'token_saved_at'].forEach(k => localStorage.removeItem(k));
     clearAuth();
-  }, [clearAuth]);
+  }, [clearAuth, endOnServer]);
 
   // Check if authenticated
   const isAuthenticated = useCallback(() => {

@@ -11,7 +11,9 @@ import webpush from 'web-push';
 import { initializeDatabase, createPool, createAppPool } from './database/init.js';
 import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
 import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
-import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js';
+import { authenticateToken, optionalAuth, issueJWT, renewal, asksSigner, setSessionEnded, MAX_SESSION_SECONDS } from './middleware/auth.js';
+import { signerSession } from './lib/signerSession.js';
+import { loggedUrl } from './lib/accessLog.js';
 import { authenticateTokenOrNip98 } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
@@ -156,6 +158,7 @@ const metricsMiddleware = (req, res, next) => {
 // Middleware
 app.use(helmet());
 app.use(cors());
+morgan.token('url', (req) => loggedUrl(req.originalUrl || req.url));
 app.use(morgan('combined'));
 // A backup can be far bigger than any other request. Only a signed-in person
 // gets the larger limit; the general parser below then skips the parsed body.
@@ -427,8 +430,10 @@ app.post('/api/auth/verify', async (req, res) => {
       return res.status(500).json({ error: 'Failed to sync user data' });
     }
 
-    // Issue JWT
-    const { token, expiresAt, expiresIn } = issueJWT(signedEvent.pubkey);
+    // Issue JWT. A sign-in through our signer ends with the signer's session.
+    const live = await signerSession(req, signedEvent.pubkey);
+    const signer = { live: true, unknown: 'unsettled' }[live];
+    const { token, expiresAt, expiresIn } = issueJWT(signedEvent.pubkey, signer ? { signer } : {});
 
     console.log('Nostr auth successful for pubkey:', signedEvent.pubkey.substring(0, 8) + '...');
 
@@ -457,11 +462,19 @@ app.post('/api/auth/verify', async (req, res) => {
 // Token refresh endpoint (re-issue JWT)
 app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
   try {
-    // User is already authenticated via middleware
+    const live = asksSigner(req.session) ? await signerSession(req, req.user.pubkey) : null;
+    const next = renewal(req.session, live);
+    if (next.refused) {
+      return res.status(401).json({ error: 'Please sign in again', action: 'login_required' });
+    }
+    if (next.later) {
+      return res.status(503).json({ error: 'The sign-in could not be checked, please try again' });
+    }
     const { token, expiresAt, expiresIn } = issueJWT(req.user.pubkey, {
       username: req.user.username,
-      email: req.user.email
-    });
+      email: req.user.email,
+      ...next.claims
+    }, next.seconds);
 
     res.json({
       access_token: token,
@@ -476,6 +489,24 @@ app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
       error: 'Internal server error during token refresh',
       details: error.message
     });
+  }
+});
+
+setSessionEnded(async (id) => (await pool.query('SELECT 1 FROM ended_sessions WHERE session_id = $1', [id])).rowCount > 0);
+
+// Sign out: this token and every one renewed from the same sign-in stop working.
+app.post('/api/auth/logout', authenticateToken, async (req, res) => {
+  try {
+    await pool.query('DELETE FROM ended_sessions WHERE until < NOW()');
+    await pool.query(
+      `INSERT INTO ended_sessions (session_id, until) VALUES ($1, NOW() + make_interval(secs => $2))
+       ON CONFLICT (session_id) DO NOTHING`,
+      [req.session.id, MAX_SESSION_SECONDS + 24 * 3600],
+    );
+    res.status(204).end();
+  } catch (error) {
+    console.error('Sign-out error:', error);
+    res.status(500).json({ error: 'Failed to sign out' });
   }
 });
 

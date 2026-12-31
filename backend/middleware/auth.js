@@ -1,5 +1,6 @@
 // middleware/auth.js - Nostr authentication with JWT sessions
 import dotenv from 'dotenv';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 
 dotenv.config();
@@ -42,15 +43,56 @@ function verifyJWT(token) {
   }
 }
 
-// Issue a new JWT for authenticated user
-function issueJWT(pubkey, additionalClaims = {}) {
+// A sign-in lasts this long at most; then it takes a new one.
+const MAX_SESSION_SECONDS = 30 * 24 * 3600;
+
+/**
+ * The sign-in a (verified) token belongs to:
+ *   id      the same in every token renewed from it
+ *   since   when it began; null in tokens from before this was kept
+ *   signer  true: made through our signer; 'unsettled': the signer did not say
+ *   grace   renewed without an answer from the signer
+ */
+function sessionOf(token) {
+  const { sid, auth_time: since, signer, grace } = jwt.decode(token);
+  return { id: sid || crypto.createHash('sha256').update(token).digest('hex'), since: since || null, signer: signer || false, grace: !!grace };
+}
+
+/**
+ * May this sign-in be renewed? `live` is the signer's answer ('live', 'none',
+ * 'unknown'), or null when it need not be asked. Returns the claims and length
+ * of the next token, or { refused: true }, or { later: true }.
+ */
+function renewal(session, live, now = Math.floor(Date.now() / 1000)) {
+  const since = session.since || now;
+  if (now - since >= MAX_SESSION_SECONDS) return { refused: true };
+  const next = (seconds, more) => ({ claims: { sid: session.id, auth_time: since, ...more }, seconds });
+  if (live === null) return next();
+  if (live === 'live') return next(undefined, { signer: true });
+  if (live === 'none') return { refused: true };
+  return session.grace || !session.since ? { later: true } : next(3600, { signer: session.signer, grace: true });
+}
+const asksSigner = (session) => !!session.signer || !session.since;
+
+// Has this sign-in been ended by signing out? server.js supplies the answer.
+let sessionEnded = async () => false;
+const setSessionEnded = (check) => { sessionEnded = check; };
+
+// Issue a new JWT for authenticated user. A new sign-in, unless the claims say
+// which one it belongs to.
+function issueJWT(pubkey, additionalClaims = {}, seconds) {
+  const now = Math.floor(Date.now() / 1000);
   const payload = {
     pubkey,
+    sid: crypto.randomUUID(),
+    auth_time: now,
     ...additionalClaims,
-    iat: Math.floor(Date.now() / 1000)
+    iat: now
   };
 
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  let token = jwt.sign(payload, JWT_SECRET, { expiresIn: seconds || JWT_EXPIRES_IN });
+  const end = payload.auth_time + MAX_SESSION_SECONDS;
+  if (jwt.decode(token).exp > end) token = jwt.sign({ ...payload, exp: end }, JWT_SECRET);
 
   // Calculate expiration timestamp
   const decoded = jwt.decode(token);
@@ -86,8 +128,21 @@ const authenticateToken = async (req, res, next) => {
       });
     }
 
+    const session = sessionOf(token);
+    let ended;
+    try {
+      ended = await sessionEnded(session.id);
+    } catch (error) {
+      console.error('Session check failed:', error.message);
+      return res.status(503).json({ error: 'Tasks is busy, please try again' });
+    }
+    if (ended) {
+      return res.status(401).json({ error: 'This sign-in has ended', action: 'login_required' });
+    }
+
     // Add user to request object
     req.user = user;
+    req.session = session;
     next();
   } catch (error) {
     console.error('Token verification failed:', error);
@@ -111,7 +166,7 @@ const optionalAuth = async (req, res, next) => {
 
     // Verify JWT
     const user = verifyJWT(token);
-    req.user = user; // Will be null if verification failed
+    req.user = user && !(await sessionEnded(sessionOf(token).id)) ? user : null;
 
     next();
   } catch (error) {
@@ -179,6 +234,10 @@ export {
   requireOwnership,
   verifyJWT,
   issueJWT,
+  renewal,
+  asksSigner,
+  setSessionEnded,
+  MAX_SESSION_SECONDS,
   JWT_SECRET,
   JWT_EXPIRES_IN
 };
