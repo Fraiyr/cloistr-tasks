@@ -2,6 +2,7 @@
  * Notifications last as long as the sign-in that turned them on, no longer.
  */
 
+import crypto from 'crypto';
 import supertest from 'supertest';
 import jwt from 'jsonwebtoken';
 
@@ -12,10 +13,10 @@ import { app, setPool } from '../../server.js';
 import { subscriptionsFor } from '../../lib/notify.js';
 
 const ME = 'a7'.repeat(32), DAY = 86400, now = () => Math.floor(Date.now() / 1000);
-let pool, n = 0;
-const token = (more = {}) => jwt.sign({ pubkey: ME, sid: 's' + ++n, auth_time: now() - 60, ...more }, process.env.JWT_SECRET, { expiresIn: '1h' });
+let pool;
+const token = (more = {}) => jwt.sign({ pubkey: ME, sid: crypto.randomUUID(), auth_time: now() - 60, ...more }, process.env.JWT_SECRET, { expiresIn: '1h' });
 const call = (path, t, body) => supertest(app).post('/api' + path).set('Authorization', `Bearer ${t}`).send(body);
-const turnOn = async (t, name = 'e' + n) => { expect((await call('/push/subscribe', t, { endpoint: 'https://push.example/' + name, keys: { p256dh: 'k', auth: 'a' } })).status).toBe(201); };
+const turnOn = async (t, name) => { expect((await call('/push/subscribe', t, { endpoint: 'https://push.example/' + name, keys: { p256dh: 'k', auth: 'a' } })).status).toBe(201); };
 const reached = async () => (await subscriptionsFor(pool, [ME])).map(s => s.endpoint.split('/').pop()).sort();
 
 beforeAll(async () => {
