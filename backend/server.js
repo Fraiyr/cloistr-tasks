@@ -176,6 +176,9 @@ app.use(morgan('combined'));
 // the work.
 let importingFor = null;
 function takeImportSlot(req, res, next) {
+  // Hung up while the sign-in was checked: 'close' has been and gone, so nothing
+  // would give the slot back.
+  if (res.destroyed || req.destroyed) return undefined;
   if (importingFor) {
     return res.status(429).json({ error: importingFor === req.user.id
       ? 'Your last import is still running. Try again in a minute.'
