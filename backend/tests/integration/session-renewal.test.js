@@ -111,7 +111,11 @@ describe('a sign-in through our signer', () => {
       expect((await renew(token, cookie)).status).toBe(401);
     });
 
-  test.each([['nothing', [0]], ['503', [503, {}]], ['429', [429, {}]]])('the signer answers %s: one more hour, once', async (_name, reply) => {
+  test.each([
+    ['nothing', [0]], ['503', [503, {}]], ['429', [429, {}]],
+    // A wrong address or a gateway in between is no answer about the session.
+    ['403', [403, {}]], ['404', [404, {}]], ['400', [400, {}]], ['a page that is not a list', [200, { ok: true }]],
+  ])('the signer answers %s: one more hour, once', async (_name, reply) => {
     const token = await signIn(COOKIE);
     answer = reply;
     const hour = await renew(token, COOKIE);

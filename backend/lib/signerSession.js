@@ -14,7 +14,9 @@ export async function signerSession(req, pubkey) {
     const res = await fetch(`${base.replace(/\/+$/, '')}/api/v1/keys`, {
       headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(4000),
     });
-    if (res.status >= 400 && res.status < 500 && res.status !== 429) return 'none';
+    // Only this is a no. A 403 or 404 can be a wrong address or something in
+    // between, and must not sign everybody out.
+    if (res.status === 401) return 'none';
     if (!res.ok) return 'unknown';
     const keys = await res.json();
     return keys.some(k => k.pubkey === pubkey || k.upstream_pubkey === pubkey) ? 'live' : 'none';
