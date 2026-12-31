@@ -507,7 +507,12 @@ app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
   }
 });
 
-setSessionEnded(async (id) => (await pool.query('SELECT 1 FROM ended_sessions WHERE session_id = $1', [id])).rowCount > 0);
+setSessionEnded(async ({ id, pubkey, began }) => (await pool.query(
+  `SELECT 1 FROM ended_sessions WHERE session_id = $1
+   UNION ALL
+   SELECT 1 FROM sign_in_cutoffs WHERE pubkey = $2 AND not_before >= to_timestamp($3)`,
+  [id, pubkey, began],
+)).rowCount > 0);
 
 // Sign out: this token and every one renewed from the same sign-in stop working.
 app.post('/api/auth/logout', authenticateToken, async (req, res) => {
@@ -521,6 +526,22 @@ app.post('/api/auth/logout', authenticateToken, async (req, res) => {
     res.status(204).end();
   } catch (error) {
     console.error('Sign-out error:', error);
+    res.status(500).json({ error: 'Failed to sign out' });
+  }
+});
+
+// Sign out of Tasks on all devices: also sign-ins that nothing else ties down,
+// such as an extension's in another browser. The person's next sign-in works.
+app.post('/api/auth/logout-everywhere', authenticateToken, async (req, res) => {
+  try {
+    await pool.query(
+      `INSERT INTO sign_in_cutoffs (pubkey, not_before) VALUES ($1, NOW())
+       ON CONFLICT (pubkey) DO UPDATE SET not_before = GREATEST(sign_in_cutoffs.not_before, EXCLUDED.not_before)`,
+      [req.user.pubkey],
+    );
+    res.status(204).end();
+  } catch (error) {
+    console.error('Sign-out on all devices failed:', error);
     res.status(500).json({ error: 'Failed to sign out' });
   }
 });

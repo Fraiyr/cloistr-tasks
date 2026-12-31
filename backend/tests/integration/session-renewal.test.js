@@ -169,6 +169,39 @@ describe('signing out', () => {
   });
 });
 
+describe('signing out of Tasks on all devices', () => {
+  const everywhere = (token) => call('post', '/auth/logout-everywhere', token);
+  const works = async (token) => (await call('get', '/lists', token)).status === 200;
+  afterEach(() => pool.query('DELETE FROM sign_in_cutoffs WHERE pubkey = $1', [pk]));
+
+  test('ends every sign-in of this person, and what was renewed from it; a later one works', async () => {
+    const extension = await signIn(), signer = await signIn(COOKIE);
+    const renewed = (await renew(extension)).body.access_token;
+    const old = jwt.sign({ pubkey: pk, n: 2 }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const somebody = jwt.sign({ pubkey: 'f'.repeat(64) }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    expect((await everywhere(extension)).status).toBe(204);
+    for (const t of [extension, renewed, signer, old]) {
+      expect(await works(t)).toBe(false);
+      expect((await renew(t, COOKIE)).status).toBe(401);
+    }
+    expect(await works(somebody)).toBe(true);
+    await new Promise(r => { setTimeout(r, 1100); });
+    expect(await works(await signIn())).toBe(true);
+  });
+
+  test('a second time moves the line, never back', async () => {
+    const first = await signIn();
+    await everywhere(first);
+    await pool.query("UPDATE sign_in_cutoffs SET not_before = NOW() + INTERVAL '1 minute' WHERE pubkey = $1", [pk]);
+    const { rows: [before] } = await pool.query('SELECT not_before FROM sign_in_cutoffs WHERE pubkey = $1', [pk]);
+    await pool.query("UPDATE sign_in_cutoffs SET not_before = NOW() - INTERVAL '1 minute' WHERE pubkey = $1", [pk]);
+    expect((await everywhere(await signIn())).status).toBe(204);
+    const { rows: [after] } = await pool.query('SELECT not_before FROM sign_in_cutoffs WHERE pubkey = $1', [pk]);
+    expect(after.not_before.getTime()).toBeGreaterThan(Date.now() - 10_000);
+    expect(before.not_before.getTime()).toBeGreaterThan(after.not_before.getTime());
+  });
+});
+
 test('what a page is told about its token does not include the session', async () => {
   const { user } = (await call('get', '/auth/token-info', await signIn())).body;
   expect(Object.keys(user).join()).not.toMatch(/sid|session|auth_time/);

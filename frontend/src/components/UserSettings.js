@@ -17,7 +17,7 @@ function timezoneOptions(saved) {
   return [...new Set([saved, here, 'UTC', ...all])].filter(Boolean);
 }
 
-function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSettingsUpdate }) {
+function UserSettings({ onClose, apiCall, logout, userSettings, setUserSettings, onSettingsUpdate }) {
   const [localSettings, setLocalSettings] = useState({
     previewTaskCount: 5,
     showCompletedInPreview: true,
@@ -34,6 +34,17 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
   const suite = useThemeOptional();
   const [theme, setTheme] = useState(suite?.theme || 'system');
   const [loading, setLoading] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+
+  const signOutEverywhere = async () => {
+    if (!window.confirm('Sign out of Tasks on all devices, this one too?')) return;
+    setLoading(true);
+    setSignOutFailed(false);
+    const done = await apiCall('/auth/logout-everywhere', { method: 'POST' }).then(r => r.ok, () => false);
+    setLoading(false);
+    if (done) logout();
+    else setSignOutFailed(true);
+  };
   const [icalToken, setIcalToken] = useState(null);
   const [icalLoading, setIcalLoading] = useState(false);
   const [icalCopied, setIcalCopied] = useState(false);
@@ -540,6 +551,21 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                 <small>Creates a private URL you can paste into your calendar app.</small>
               </div>
             )}
+          </div>
+
+          <div className="settings-section">
+            <h3>Signing out</h3>
+            <div className="form-group">
+              <button type="button" className="btn btn-danger" onClick={signOutEverywhere} disabled={loading}>
+                Sign out of Tasks on all devices
+              </button>
+              <small style={{ color: 'var(--text-secondary)' }}>
+                Ends every sign-in to Tasks made so far, also in browsers you no longer have. A device that is
+                still signed in to Cloistr can open Tasks again, so if you lost one, sign out everywhere in
+                your Cloistr account too. That alone can take up to 24 hours to reach Tasks; this does not wait.
+              </small>
+              {signOutFailed && <p role="alert" style={{ color: 'var(--error)' }}>That did not work. Nothing has changed; please try again.</p>}
+            </div>
           </div>
         </div>
 

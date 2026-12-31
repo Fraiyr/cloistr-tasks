@@ -50,13 +50,14 @@ const MAX_SESSION_SECONDS = 30 * 24 * 3600;
 /**
  * The sign-in a (verified) token belongs to:
  *   id      the same in every token renewed from it
- *   since   when it began; null in tokens from before this was kept
+ *   began   when it began, as far as the token says
+ *   since   the same, but null in tokens from before this was kept
  *   signer  true: made through our signer; 'unsettled': the signer did not say
  *   grace   renewed without an answer from the signer
  */
 function sessionOf(token) {
-  const { sid, auth_time: since, signer, grace } = jwt.decode(token);
-  return { id: sid || crypto.createHash('sha256').update(token).digest('hex'), since: since || null, signer: signer || false, grace: !!grace };
+  const { sid, auth_time: since, signer, grace, iat, pubkey } = jwt.decode(token);
+  return { pubkey, began: since || iat, id: sid || crypto.createHash('sha256').update(token).digest('hex'), since: since || null, signer: signer || false, grace: !!grace };
 }
 
 /**
@@ -75,7 +76,8 @@ function renewal(session, live, now = Math.floor(Date.now() / 1000)) {
 }
 const asksSigner = (session) => !!session.signer || !session.since;
 
-// Has this sign-in been ended by signing out? server.js supplies the answer.
+// Has this sign-in been ended, by signing out of it or on all devices? server.js
+// supplies the answer.
 let sessionEnded = async () => false;
 const setSessionEnded = (check) => { sessionEnded = check; };
 
@@ -153,7 +155,7 @@ const authenticateToken = async (req, res, next) => {
     const session = sessionOf(token);
     let ended;
     try {
-      ended = await sessionEnded(session.id);
+      ended = await sessionEnded(session);
     } catch (error) {
       console.error('Session check failed:', error.message);
       return res.status(503).json({ error: 'Tasks is busy, please try again' });
@@ -188,7 +190,7 @@ const optionalAuth = async (req, res, next) => {
 
     // Verify JWT
     const user = verifyJWT(token);
-    req.user = user && !(await sessionEnded(sessionOf(token).id)) ? user : null;
+    req.user = user && !(await sessionEnded(sessionOf(token))) ? user : null;
 
     next();
   } catch (error) {

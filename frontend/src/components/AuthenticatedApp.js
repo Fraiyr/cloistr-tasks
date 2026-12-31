@@ -670,6 +670,7 @@ function AuthenticatedApp() {
         <UserSettings
           onClose={() => setShowSettings(false)}
           apiCall={apiCall}
+          logout={logout}
           userSettings={userSettings}
           setUserSettings={setUserSettings}
           onSettingsUpdate={() => {
