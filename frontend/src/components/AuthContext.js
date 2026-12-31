@@ -32,6 +32,11 @@ const signInRefused = (response) => [401, 403].includes(response.status);
 // Retry-After says, then stop. The next request or page load checks again.
 const MAX_RETRIES = 5;
 const RETRY_MS = 60 * 1000;
+// Every request names the account this tab shows; the server refuses it (409)
+// when the token is somebody else's.
+const named = (pubkey) => (pubkey ? { 'X-Tasks-Account': pubkey } : {});
+const isSomebodyElse = async (response) => response.status === 409
+  && (await response.clone().json().catch(() => ({}))).code === 'ACCOUNT_CHANGED';
 const isBusy = (response) => response.status === 429 || response.status >= 500;
 
 // When the saved sign-in was made. Renewing the token does not move it, or an
@@ -95,6 +100,12 @@ export const AuthProvider = ({ children }) => {
   const signedInAtRef = useRef(null);
   const signedOutSince = () => signedOutAt() > (mineRef.current ? signedInAtRef.current : savedSignInTime());
 
+  // Who Cloistr as a whole is signed in as: the connected key, or while that is
+  // still connecting, the one the shared sign-in names. Null if there is none.
+  const activeKeyRef = useRef(null);
+  activeKeyRef.current = authState.activePubkey;
+  const sharedPerson = () => activeKeyRef.current || getActivePubkeyCookie() || getSharedSession()?.pubkey || null;
+
   const refreshTimerRef = useRef(null);
   const retriesRef = useRef(0);
   // Stable ref to the current signer so retrySignerAuth (exposed on context)
@@ -127,6 +138,14 @@ export const AuthProvider = ({ children }) => {
     setAuthError(null);
     setServerUnreachable(false);
   }, []);
+
+  // Signing out ends the sign-in on the server too, so a copy of the token is
+  // worth nothing. If that does not arrive, the token still runs out by itself.
+  const endOnServer = useCallback((ended) => {
+    if (!ended) return;
+    fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${ended}` }, keepalive: true })
+      .catch(() => {});
+  }, [API_BASE]);
 
   // Schedule token refresh
   const scheduleTokenRefresh = useCallback((expiryTime) => {
@@ -172,13 +191,14 @@ export const AuthProvider = ({ children }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${currentToken}`
+          'Authorization': `Bearer ${currentToken}`,
+          ...named(mine?.pubkey)
         }
       });
 
       if (!response.ok) {
         console.error('Token refresh failed:', response.status);
-        if (signInRefused(response)) {
+        if (signInRefused(response) || await isSomebodyElse(response)) {
           clearAuth();
           return 'refused';
         }
@@ -232,6 +252,7 @@ export const AuthProvider = ({ children }) => {
     const savedAt = storedToken ? savedSignInTime() : null;
 
     if (!storedToken || !storedExpiry || signedOutAt() > savedAt) {
+      endOnServer(storedToken);
       clearAuth();
       return false;
     }
@@ -263,6 +284,11 @@ export const AuthProvider = ({ children }) => {
 
       retriesRef.current = 0;
       setServerUnreachable(false);
+      // Left by somebody who used this browser before. Not shown, not even until
+      // the shared sign-in connects; not removed, another tab may still be theirs.
+      const now = sharedPerson();
+      if (now && data.user?.pubkey && now !== data.user.pubkey) return false;
+
       // Unless somebody else signed in in another tab while this one asked.
       if (data.user?.pubkey && localStorage.getItem('access_token') === storedToken) {
         localStorage.setItem('user_pubkey', data.user.pubkey);
@@ -278,7 +304,7 @@ export const AuthProvider = ({ children }) => {
       console.error('Token validation error:', error);
       return unreachable();
     }
-  }, [API_BASE, clearAuth, scheduleTokenRefresh, tryAgainLater]);
+  }, [API_BASE, clearAuth, endOnServer, scheduleTokenRefresh, tryAgainLater]);
 
   // Sign in again with what is saved.
   const retryConnection = useCallback(async () => {
@@ -309,8 +335,11 @@ export const AuthProvider = ({ children }) => {
   // Signed out in another Cloistr app, now or while Tasks was closed.
   useEffect(() => {
     if (!token) return undefined;
-    return onSignedOutElsewhere(() => (mineRef.current ? signedInAtRef.current : null), clearAuth);
-  }, [token, clearAuth]);
+    return onSignedOutElsewhere(() => (mineRef.current ? signedInAtRef.current : null), () => {
+      endOnServer(mineRef.current?.token);
+      clearAuth();
+    });
+  }, [token, clearAuth, endOnServer]);
 
   // Signed out in another tab: signed out here too. Only if it was this person
   // who signed out there.
@@ -415,9 +444,10 @@ export const AuthProvider = ({ children }) => {
     clearViews();
     console.log('Logging out');
     clearSharedSession();
+    new Set([mineRef.current?.token, localStorage.getItem('access_token')]).forEach(endOnServer);
     ['access_token', 'token_expiry', 'user_pubkey', 'token_saved_at'].forEach(k => localStorage.removeItem(k));
     clearAuth();
-  }, [clearAuth]);
+  }, [clearAuth, endOnServer]);
 
   // Check if authenticated
   const isAuthenticated = useCallback(() => {
@@ -428,9 +458,10 @@ export const AuthProvider = ({ children }) => {
   const getAuthHeaders = useCallback(() => {
     if (!token) return {};
     return {
-      'Authorization': `Bearer ${token}`
+      'Authorization': `Bearer ${token}`,
+      ...named(user?.pubkey)
     };
-  }, [token]);
+  }, [token, user?.pubkey]);
 
   // Make authenticated API call
   const apiCall = useCallback(async (url, options = {}) => {
@@ -478,7 +509,8 @@ export const AuthProvider = ({ children }) => {
         const newHeaders = {
           'Content-Type': 'application/json',
           ...options.headers,
-          'Authorization': `Bearer ${mine.token}`
+          'Authorization': `Bearer ${mine.token}`,
+          ...named(mine.pubkey)
         };
 
         response = await fetch(`${API_BASE}${url}`, {
@@ -495,6 +527,12 @@ export const AuthProvider = ({ children }) => {
             throw new Error('Session expired. Please log in again.');
           }
         }
+      }
+
+      if (await isSomebodyElse(response)) {
+        // Nothing was done. This tab holds another person's token, so it is over.
+        clearAuth();
+        throw new Error('Another account is signed in here. Please sign in again.');
       }
 
       return response;

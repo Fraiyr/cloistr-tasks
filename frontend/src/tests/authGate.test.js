@@ -57,6 +57,10 @@ describe('resolveAuthView — the regression', () => {
 });
 
 describe('resolveAuthView — states that must NOT be gated', () => {
+  it('someone Tasks has already signed in does not wait for a slow signer', () => {
+    expect(view({ isAuthenticated: true, isResolving: true, hasSharedSession: true })).toBe('app');
+  });
+
   it('a genuinely signed-out visitor is never told they are being signed in', () => {
     // No shared session: a spinner is honest, "Signing you in securely" is a lie.
     expect(view({ loading: true, hasSharedSession: false })).toBe('loading');

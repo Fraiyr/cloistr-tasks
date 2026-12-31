@@ -19,12 +19,13 @@ const nostr = vi.hoisted(() => ({ authState: {}, signer: null }));
 vi.mock('@cloistr/auth', async (original) => ({ ...await original(), useNostrAuth: () => nostr }));
 vi.mock('../lib/nostr', async (original) => ({ ...await original(), waitForNostrExtension: async () => false }));
 
+import { setActivePubkeyCookie } from '@cloistr/ui';
 import { AuthProvider, useAuth } from '../components/AuthContext';
 
 const ANNA = 'a'.repeat(64), BEN = 'b'.repeat(64);
 const later = (ms = 4 * 60_000) => new Date(Date.now() + ms).toISOString();
 const reply = (status, body = {}) => new Response(JSON.stringify(body), { status });
-let sent, stale, renewal;
+let drawn, sent, named, stale, renewal, wrongToken;
 
 const owner = (token) => (token?.startsWith('anna') ? ANNA : token?.startsWith('ben') ? BEN : null);
 
@@ -40,6 +41,7 @@ const Form = ({ apiCall }) => {
 const Probe = () => {
   const { user, isAuthenticated, logout, apiCall } = useAuth();
   if (!isAuthenticated()) return <p>signed out</p>;
+  drawn.push(user.pubkey);
   return (
     <div key={user.pubkey}>
       <p>{user.pubkey === ANNA ? 'Anna' : 'Ben'}</p>
@@ -72,13 +74,18 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   nostr.authState = {};
   nostr.signer = null;
+  drawn = [];
   sent = [];
+  named = [];
+  wrongToken = false;
   stale = new Set();
   renewal = null;
   global.fetch = vi.fn(async (url, options = {}) => {
     const path = String(url).replace(/^.*\/api/, '');
     const token = options.headers?.Authorization?.replace('Bearer ', '');
     sent.push([path, token]);
+    named.push([path, options.headers?.['X-Tasks-Account']]);
+    if (wrongToken && path === '/lists') return reply(409, { code: 'ACCOUNT_CHANGED' });
     if (path === '/auth/challenge') return reply(200, { challenge: 'c', nonce: 'n' });
     if (path === '/auth/verify') {
       const { pubkey } = JSON.parse(options.body).signedEvent;
@@ -167,6 +174,51 @@ test('Ben signs out in the other tab: Anna stays', async () => {
   await press('Save');
   expect(lists()).toEqual(['anna-2']);
   expect(localStorage.getItem('access_token')).toBeNull(); // and saves nothing: Anna is signed in in this tab only
+});
+
+test('every request names the person this tab shows, also after a renewal', async () => {
+  await openAsAnna();
+  await otherTab(() => save('ben', BEN));
+  await press('Save');
+  await renewalDue();
+  await press('Save');
+  expect(named).toEqual([['/auth/token-info', undefined], ['/lists', ANNA], ['/auth/refresh', ANNA], ['/lists', ANNA]]);
+});
+
+test("the server says the token is somebody else's: this tab signs out and does not try again", async () => {
+  await openAsAnna();
+  wrongToken = true;
+  await press('Save');
+  expect(lists()).toHaveLength(1);
+  expect(sent.some(([path]) => path === '/auth/refresh')).toBe(false);
+  expect(screen.getByText('signed out')).toBeTruthy();
+});
+
+describe("opening Tasks as Ben while Anna's sign-in is still saved", () => {
+  afterEach(() => { document.cookie = 'cloistr_auth_active_pubkey=; domain=.cloistr.xyz; path=/; max-age=0'; });
+
+  test('his key is connected: becomes Ben without ever drawing Anna', async () => {
+    nostr.authState = { activePubkey: BEN };
+    nostr.signer = { getPublicKey: async () => BEN, signEvent: (e) => new Promise(r => { setTimeout(() => r({ ...e, pubkey: BEN }), 500); }) };
+    render(tree());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByText('Ben')).toBeTruthy();
+    expect(drawn).not.toContain(ANNA);
+  });
+
+  test('his key is not connected yet: Anna is not drawn meanwhile', async () => {
+    setActivePubkeyCookie(BEN);
+    render(tree());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(drawn).toEqual([]);
+    expect(localStorage.getItem('user_pubkey')).toBe(ANNA); // another tab may be hers
+  });
+
+  test('the shared sign-in is her own: drawn at once', async () => {
+    setActivePubkeyCookie(ANNA);
+    render(tree());
+    expect(await screen.findByText('Anna')).toBeTruthy();
+  });
 });
 
 describe('switching account in the header', () => {
