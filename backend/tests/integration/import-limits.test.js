@@ -60,7 +60,8 @@ function begin(who, body) {
 let copy = 0; // a new file each time: the same one twice is refused for another reason
 const file = (more = {}) => ({ version: 1, lists: [{ id: 1, name: 'Handed over ' + ++copy, list_type: 'board' }], ...more });
 const run = (who, body = file()) => begin(who, body).finish();
-const settle = () => new Promise(r => setTimeout(r, 150));
+// Long enough for the sign-in check on a busy machine, which comes before the slot.
+const settle = () => new Promise(r => setTimeout(r, 500));
 const get = async (who, path) => (await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, { headers: { Authorization: auth(who) } })).json();
 
 test('one import at a time; the rest are told to try again', async () => {
@@ -112,6 +113,21 @@ test('a slot comes back after hanging up, a refused file and unreadable JSON', a
   expect(bad.status).toBeGreaterThanOrEqual(400);
   await settle();
   expect((await run(A)).status).toBe(200);
+});
+
+test('hanging up while the sign-in is still being checked leaves the slot free', async () => {
+  const slow = Object.create(pool, { query: { value: async (...args) => {
+    if (/ended_sessions/.test(args[0])) await new Promise(r => setTimeout(r, 300));
+    return pool.query(...args);
+  } } });
+  setPool(slow);
+  try {
+    const gone = begin(A, file());
+    await new Promise(r => setTimeout(r, 100));
+    gone.quit();
+    await new Promise(r => setTimeout(r, 500));
+  } finally { setPool(pool); }
+  expect((await run(B)).status).toBe(200);
 });
 
 test('hanging up while the import is being written does not free the slot early', async () => {
