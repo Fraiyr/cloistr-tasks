@@ -25,7 +25,7 @@ import { AuthProvider, useAuth } from '../components/AuthContext';
 const ANNA = 'a'.repeat(64), BEN = 'b'.repeat(64);
 const later = (ms = 4 * 60_000) => new Date(Date.now() + ms).toISOString();
 const reply = (status, body = {}) => new Response(JSON.stringify(body), { status });
-let drawn, sent, named, stale, renewal, wrongToken;
+let refuseLists, drawn, sent, named, stale, renewal, wrongToken;
 
 const owner = (token) => (token?.startsWith('anna') ? ANNA : token?.startsWith('ben') ? BEN : null);
 
@@ -74,6 +74,7 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   nostr.authState = {};
   nostr.signer = null;
+  refuseLists = false;
   drawn = [];
   sent = [];
   named = [];
@@ -91,6 +92,7 @@ beforeEach(() => {
       const { pubkey } = JSON.parse(options.body).signedEvent;
       return reply(200, { access_token: pubkey === ANNA ? 'anna-9' : 'ben-9', expires_at: later(), user: { id: pubkey, pubkey } });
     }
+    if (refuseLists && path === '/lists') return reply(403, { action: 'login_required' });
     if (stale.has(token)) return reply(403, { action: 'login_required' });
     if (path === '/auth/token-info') return reply(200, { user: { id: owner(token), pubkey: owner(token) } });
     if (path === '/auth/refresh') {
@@ -218,6 +220,73 @@ describe("opening Tasks as Ben while Anna's sign-in is still saved", () => {
     setActivePubkeyCookie(ANNA);
     render(tree());
     expect(await screen.findByText('Anna')).toBeTruthy();
+  });
+});
+
+describe('signing in again on the same page', () => {
+  const connect = async (view, pubkey) => {
+    nostr.authState = pubkey ? { activePubkey: pubkey } : {};
+    nostr.signer = pubkey ? { getPublicKey: async () => pubkey, signEvent: async (e) => ({ ...e, pubkey }) } : null;
+    await act(async () => { view.rerender(tree()); await vi.advanceTimersByTimeAsync(50); });
+  };
+
+  test('after signing out: the same person gets in, without a reload', async () => {
+    const view = await openAsAnna();
+    await connect(view, ANNA);
+    await press('Sign out');
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByText('signed out')).toBeTruthy(); // and not back by itself
+    expect(sent.some(([path]) => path === '/auth/verify')).toBe(false);
+    await connect(view, null);
+    await connect(view, ANNA);
+    expect(await screen.findByText('Anna')).toBeTruthy();
+  });
+
+  test('when the server refuses to renew: signed in again by the connected key', async () => {
+    const view = await openAsAnna();
+    await connect(view, ANNA);
+    stale.add('anna-1');
+    await renewalDue();
+    expect(await screen.findByText('Anna')).toBeTruthy();
+    expect(localStorage.getItem('access_token')).toBe('anna-9');
+    expect(sent.filter(([path]) => path === '/auth/verify')).toHaveLength(1);
+  });
+
+  test('the same when a request was refused', async () => {
+    const view = await openAsAnna();
+    await connect(view, ANNA);
+    stale.add('anna-1');
+    await press('Save');
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(await screen.findByText('Anna')).toBeTruthy();
+    expect(lists()).toEqual(['anna-1']); // not repeated: the person decides
+  });
+
+  test('refused when Tasks is opened, with the key already connected', async () => {
+    stale.add('anna-1');
+    nostr.authState = { activePubkey: ANNA };
+    nostr.signer = { getPublicKey: async () => ANNA, signEvent: async (e) => ({ ...e, pubkey: ANNA }) };
+    render(tree());
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(await screen.findByText('Anna')).toBeTruthy();
+    expect(localStorage.getItem('access_token')).toBe('anna-9');
+  });
+
+  test('refused again right after renewing: once more by the key, not in a circle', async () => {
+    const view = await openAsAnna();
+    await connect(view, ANNA);
+    refuseLists = true;
+    await press('Save');
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByText('Anna')).toBeTruthy();
+    expect(sent.filter(([path]) => path === '/auth/verify')).toHaveLength(1);
+  });
+
+  test('with no key connected it is the sign-in screen', async () => {
+    await openAsAnna();
+    stale.add('anna-1');
+    await renewalDue();
+    expect(screen.getByText('signed out')).toBeTruthy();
   });
 });
 
