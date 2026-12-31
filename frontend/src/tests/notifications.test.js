@@ -54,6 +54,21 @@ test('so does a sign-out made in another Cloistr app', async () => {
   await waitFor(() => expect(subscription.unsubscribe).toHaveBeenCalledTimes(1));
 });
 
+test('left on by a sign-out from before this: stopped when Tasks is opened', async () => {
+  localStorage.clear();
+  show();
+  await screen.findByText('signed out');
+  await waitFor(() => expect(subscription.unsubscribe).toHaveBeenCalledTimes(1));
+});
+
+test('a sign-in that has only run out keeps them', async () => {
+  localStorage.setItem('token_expiry', new Date(Date.now() - 1000).toISOString());
+  show();
+  await screen.findByText('signed out');
+  await new Promise(r => setTimeout(r, 50));
+  expect(subscription.unsubscribe).not.toHaveBeenCalled();
+});
+
 test('a browser without them signs out just the same', async () => {
   delete navigator.serviceWorker;
   show();

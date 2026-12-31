@@ -256,6 +256,8 @@ export const AuthProvider = ({ children }) => {
 
     if (!storedToken || !storedExpiry || signedOutAt() > savedAt) {
       endOnServer(storedToken);
+      // Nobody is signed in: whoever turned on notifications here has left.
+      if (!storedToken) stopPushHere().catch(() => {});
       clearAuth();
       return false;
     }
