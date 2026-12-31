@@ -510,7 +510,7 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                     onClick={generateIcalToken}
                     disabled={icalLoading}
                   >
-                    Regenerate
+                    Make a new address
                   </button>
                   <button
                     type="button"
@@ -522,7 +522,9 @@ function UserSettings({ onClose, apiCall, userSettings, setUserSettings, onSetti
                   </button>
                 </div>
                 <small style={{ color: 'var(--text-secondary)' }}>
-                  Anyone with this URL can see your task titles and due dates. Revoke it to cut off access.
+                  Anyone with this address can see your task titles and due dates. If yours is from before 2027,
+                  please make a new one. The old one then stops working, so give the new one to every calendar
+                  that used it. Revoke ends it without a new one.
                 </small>
               </div>
             ) : (
