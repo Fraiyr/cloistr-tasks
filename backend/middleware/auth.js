@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import promClient from 'prom-client';
+import { log } from '../lib/log.js';
 
 dotenv.config();
 
@@ -13,13 +14,12 @@ const KNOWN_DEV_SECRETS = [
 ];
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
-  console.error('FATAL: JWT_SECRET environment variable is not set. Refusing to start.');
+  log.error('FATAL: JWT_SECRET environment variable is not set. Refusing to start.');
   process.exit(1);
 }
 if (KNOWN_DEV_SECRETS.includes(JWT_SECRET)) {
-  console.error(
-    'FATAL: JWT_SECRET is set to a known placeholder (%s). Generate a real secret:\n  node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'base64\'))"',
-    JWT_SECRET,
+  log.error(
+    'FATAL: JWT_SECRET is set to a known placeholder. Generate a real secret:\n  node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'base64\'))"',
   );
   process.exit(1);
 }
@@ -39,7 +39,7 @@ function verifyJWT(token) {
       roles: decoded.roles || []
     };
   } catch (error) {
-    console.error('JWT verification failed:', error.message);
+    log.error('JWT verification failed:', error.message);
     return null;
   }
 }
@@ -157,7 +157,7 @@ const authenticateToken = async (req, res, next) => {
     try {
       ended = await sessionEnded(session);
     } catch (error) {
-      console.error('Session check failed:', error.message);
+      log.error('Session check failed:', error.message);
       return res.status(503).json({ error: 'Tasks is busy, please try again' });
     }
     if (ended) {
@@ -169,7 +169,7 @@ const authenticateToken = async (req, res, next) => {
     req.session = session;
     next();
   } catch (error) {
-    console.error('Token verification failed:', error);
+    log.error('Token verification failed:', error);
     return res.status(403).json({
       error: 'Token verification failed',
       details: error.message
@@ -194,7 +194,7 @@ const optionalAuth = async (req, res, next) => {
 
     next();
   } catch (error) {
-    console.error('Optional auth error:', error);
+    log.error('Optional auth error:', error);
     req.user = null;
     next();
   }
@@ -246,7 +246,7 @@ const requireOwnership = (pool) => {
 
       next();
     } catch (error) {
-      console.error('Ownership check error:', error);
+      log.error('Ownership check error:', error);
       res.status(500).json({ error: 'Failed to verify ownership' });
     }
   };

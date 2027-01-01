@@ -9,6 +9,7 @@ import { formatPubkey } from '../lib/pubkeyDisplay';
 import { cardUrl, copyText, showCardInAddressBar } from '../lib/cardLink';
 import { priorityColor, dueLabel } from '../lib/cardFace';
 import { useEscapeKey } from '../lib/escapeKey';
+import { filtersInAddress, showFiltersInAddress } from '../lib/filterAddress';
 
 function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardMissing, onListUpdated, onListDeleted }) {
   const [columns, setColumns] = useState([]);
@@ -33,8 +34,8 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
   const [activityLoading, setActivityLoading] = useState(false);
   const cardMenu = useCardContextMenu();
 
-  // Filter state, synced to URL query string so filtered views are shareable.
-  const params = new URLSearchParams(window.location.search);
+  // Filter state, kept in the address so filtered views are shareable.
+  const params = filtersInAddress();
   const [filterText, setFilterText] = useState(params.get('q') || '');
   const [filterAssignee, setFilterAssignee] = useState(params.get('assignee') || '');
   const [filterOpener, setFilterOpener] = useState(params.get('opener') || '');
@@ -44,14 +45,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
   });
 
   const syncFiltersToUrl = useCallback((text, assignee, opener, tags) => {
-    const p = new URLSearchParams(window.location.search);
-    if (text) p.set('q', text); else p.delete('q');
-    if (assignee) p.set('assignee', assignee); else p.delete('assignee');
-    if (opener) p.set('opener', opener); else p.delete('opener');
-    if (tags.length) p.set('tags', tags.join(',')); else p.delete('tags');
-    const qs = p.toString();
-    const newUrl = window.location.pathname + (qs ? '?' + qs : '');
-    window.history.replaceState(window.history.state, '', newUrl);
+    showFiltersInAddress({ q: text, assignee, opener, tags: tags.join(',') });
   }, []);
 
   const isFiltering = filterText || filterAssignee || filterOpener || filterTags.length > 0;

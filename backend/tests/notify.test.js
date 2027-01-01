@@ -124,7 +124,8 @@ describe('notifyBoardContributors — configured', () => {
     await notifyBoardContributors(pool, 7, 'actor', 'New card', 'Something happened');
 
     expect(sendNotification).toHaveBeenCalledTimes(1);
-    const [subscription, payload] = sendNotification.mock.calls[0];
+    const [subscription, payload, options] = sendNotification.mock.calls[0];
+    expect(options.agent.constructor.name).toBe('PushAgent'); // checks where it connects to
     expect(subscription).toEqual({
       endpoint: 'https://push.example/ep1',
       keys: { p256dh: 'p1', auth: 'a1' },
@@ -236,4 +237,13 @@ describe('notifyBoardContributors — configured', () => {
     const pool = makePool(async () => { throw new Error('DB unreachable'); });
     await expect(notifyBoardContributors(pool, 1, 'actor', 'Title', 'Body')).resolves.toBeUndefined();
   });
+});
+
+test('an address saved before addresses were checked is not called', async () => {
+  process.env.VAPID_PUBLIC_KEY = 'pub';
+  process.env.VAPID_PRIVATE_KEY = 'priv';
+  const pool = makePool((sql) => Promise.resolve({ rows: sql.includes('FROM push_subscriptions p')
+    ? [{ id: 1, endpoint: 'https://10.0.0.1:6443/x', p256dh: 'k', auth: 'a' }] : [{ pubkey: 'other' }] }));
+  await notifyBoardContributors(pool, 1, 'me', 't', 'b');
+  expect(sendNotification).not.toHaveBeenCalled();
 });

@@ -289,17 +289,17 @@ describe('board tags', () => {
 // ── Client-side card filters ──────────────────────────────────────────
 
 describe('card filters', () => {
-  test('filter state initialized from URL search params', () => {
-    expect(src).toContain("new URLSearchParams(window.location.search)");
+  test('filter state initialized from the address', () => {
+    expect(src).toContain('const params = filtersInAddress()');
     expect(src).toContain("params.get('q')");
     expect(src).toContain("params.get('assignee')");
     expect(src).toContain("params.get('opener')");
     expect(src).toContain("params.get('tags')");
   });
 
-  test('syncFiltersToUrl writes filter state to URL via replaceState', () => {
+  test('syncFiltersToUrl writes filter state to the address', () => {
     expect(src).toContain('syncFiltersToUrl');
-    expect(src).toContain('window.history.replaceState');
+    expect(src).toContain('showFiltersInAddress({');
   });
 
   test('matchesFilter checks text, assignee, opener, and tags', () => {

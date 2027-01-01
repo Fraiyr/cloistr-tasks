@@ -2,7 +2,6 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import morgan from 'morgan';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import promClient from 'prom-client';
@@ -13,10 +12,11 @@ import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
 import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
 import { authenticateToken, optionalAuth, issueJWT, requestsWithoutAccount, renewal, asksSigner, setSessionEnded, MAX_SESSION_SECONDS } from './middleware/auth.js';
 import { signerSession } from './lib/signerSession.js';
-import { loggedUrl } from './lib/accessLog.js';
+import { accessLog } from './lib/accessLog.js';
 import { authenticateTokenOrNip98, checkAddress } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
+import { pushUrl } from './lib/pushAddress.js';
 import { buildExport } from './lib/dataExport.js';
 import { cleanLinkUrl, cleanLinkTitle, LINK_TITLE_MAX } from './lib/cardLinks.js';
 import { startToday, startTodayQuietly, listDay } from './lib/dailyTasks.js';
@@ -24,6 +24,7 @@ import { startToday, startTodayQuietly, listDay } from './lib/dailyTasks.js';
 // Import nostr-tools for signature verification
 import { verifyEvent, getPublicKey } from 'nostr-tools/pure';
 import { nip19 } from 'nostr-tools';
+import { log } from './lib/log.js';
 
 dotenv.config();
 
@@ -61,7 +62,7 @@ async function logActivity(listId, cardId, actorPubkey, action, detail) {
       VALUES ($1, $2, $3, $4, $5)
     `, [listId, cardId, actorPubkey, action, detail ?? null]);
   } catch (error) {
-    console.error('Error logging board activity:', error);
+    log.error('Error logging board activity:', error);
   }
 }
 
@@ -85,7 +86,7 @@ const pushConfigured = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 if (pushConfigured) {
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 } else {
-  console.warn('⚠️  VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY not set — push notifications disabled');
+  log.warn('⚠️  VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY not set — push notifications disabled');
 }
 
 const app = express();
@@ -166,8 +167,7 @@ const metricsMiddleware = (req, res, next) => {
 // Middleware
 app.use(helmet());
 app.use(cors());
-morgan.token('url', (req) => loggedUrl(req.originalUrl || req.url));
-app.use(morgan('combined'));
+app.use(accessLog);
 // A backup can be far bigger than any other request. Only a signed-in person
 // gets the larger limit; the general parser below then skips the parsed body.
 // An import holds the whole file in memory, up to 25 MB, so only one runs at a
@@ -216,7 +216,7 @@ async function syncUser(userInfo, { always = false } = {}) {
       if (seen.rows.length > 0) return true;
     }
 
-    console.log('Syncing Nostr user:', pubkey);
+    log.info('Syncing Nostr user:', pubkey.slice(0, 8));
 
     // Upsert user using pubkey as primary identifier
     await pool.query(`
@@ -241,7 +241,7 @@ async function syncUser(userInfo, { always = false } = {}) {
 
     return true;
   } catch (error) {
-    console.error('Error syncing user:', error);
+    log.error('Error syncing user:', error);
     return false;
   }
 }
@@ -258,7 +258,11 @@ function formatPubkeyAsNpub(pubkey) {
 // Initialize database and start server
 async function startServer() {
   try {
-    console.log('🚀 Starting Task Manager API...');
+    // A crash prints the error as it is, with the database connection inside it.
+    const crash = (error) => { log.error('Crashed:', error); process.exit(1); };
+    process.on('uncaughtException', crash);
+    process.on('unhandledRejection', crash);
+    log.info('🚀 Starting Task Manager API...');
     
     // Initialize database
     await initializeDatabase();
@@ -266,17 +270,17 @@ async function startServer() {
     // Create database connection pool
     pool = createAppPool();
     
-    console.log('✅ Database connection established');
+    log.info('✅ Database connection established');
     
     // Start the server
     app.listen(port, () => {
-      console.log(`🎉 Task Manager API running on port ${port}`);
-      console.log(`📊 Health check: http://localhost:${port}/health`);
-      console.log(`🔐 Auth: Nostr (NIP-07/NIP-46)`);
+      log.info(`🎉 Task Manager API running on port ${port}`);
+      log.info(`📊 Health check: http://localhost:${port}/health`);
+      log.info(`🔐 Auth: Nostr (NIP-07/NIP-46)`);
     });
     
   } catch (error) {
-    console.error('💥 Failed to start server:', error);
+    log.error('💥 Failed to start server:', error);
     process.exit(1);
   }
 }
@@ -351,7 +355,7 @@ app.get('/api/auth/challenge', async (req, res) => {
       expires_at: expiresAt.toISOString()
     });
   } catch (error) {
-    console.error('Error generating challenge:', error);
+    log.error('Error generating challenge:', error);
     res.status(500).json({ error: 'Failed to generate challenge' });
   }
 });
@@ -453,7 +457,7 @@ app.post('/api/auth/verify', async (req, res) => {
     const signer = { live: true, unknown: 'unsettled' }[live];
     const { token, expiresAt, expiresIn } = issueJWT(signedEvent.pubkey, signer ? { signer } : {});
 
-    console.log('Nostr auth successful for pubkey:', signedEvent.pubkey.substring(0, 8) + '...');
+    log.info('Nostr auth successful for pubkey:', signedEvent.pubkey.slice(0, 8));
 
     res.json({
       access_token: token,
@@ -469,7 +473,7 @@ app.post('/api/auth/verify', async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Nostr auth verification error:', error);
+    log.error('Nostr auth verification error:', error);
     res.status(500).json({
       error: 'Internal server error during verification',
       details: error.message
@@ -504,7 +508,7 @@ app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
       message: 'Token refreshed successfully'
     });
   } catch (error) {
-    console.error('Token refresh error:', error);
+    log.error('Token refresh error:', error);
     res.status(500).json({
       error: 'Internal server error during token refresh',
       details: error.message
@@ -534,7 +538,7 @@ app.post('/api/auth/logout', authenticateToken, async (req, res) => {
     await endSession(req.session.id);
     res.status(204).end();
   } catch (error) {
-    console.error('Sign-out error:', error);
+    log.error('Sign-out error:', error);
     res.status(500).json({ error: 'Failed to sign out' });
   }
 });
@@ -551,7 +555,7 @@ app.post('/api/auth/logout-everywhere', authenticateToken, async (req, res) => {
     await pool.query('DELETE FROM push_subscriptions WHERE user_pubkey = $1', [req.user.pubkey]);
     res.status(204).end();
   } catch (error) {
-    console.error('Sign-out on all devices failed:', error);
+    log.error('Sign-out on all devices failed:', error);
     res.status(500).json({ error: 'Failed to sign out' });
   }
 });
@@ -600,7 +604,7 @@ app.get('/api/user/profile', authenticateToken, async (req, res) => {
 
     res.json(withWeekdayNames(result.rows[0]));
   } catch (error) {
-    console.error('Error fetching user profile:', error);
+    log.error('Error fetching user profile:', error);
     res.status(500).json({ error: 'Failed to fetch user profile' });
   }
 });
@@ -658,7 +662,7 @@ app.put('/api/user/settings', authenticateToken, async (req, res) => {
 
     res.json(withWeekdayNames(result.rows[0]));
   } catch (error) {
-    console.error('Error updating user settings:', error);
+    log.error('Error updating user settings:', error);
     res.status(500).json({ error: 'Failed to update user settings' });
   }
 });
@@ -683,6 +687,7 @@ app.post('/api/push/subscribe', authenticateToken, async (req, res) => {
     if (!endpoint || !keys || !keys.p256dh || !keys.auth) {
       return res.status(400).json({ error: 'endpoint and keys.p256dh/keys.auth are required' });
     }
+    if (!pushUrl(endpoint)) return res.status(400).json({ error: 'endpoint must be a public https address on port 443' });
 
     await pool.query(`
       INSERT INTO push_subscriptions (user_pubkey, endpoint, p256dh, auth, session_id, signed_in_at)
@@ -697,7 +702,7 @@ app.post('/api/push/subscribe', authenticateToken, async (req, res) => {
 
     res.status(201).json({ success: true });
   } catch (error) {
-    console.error('Error saving push subscription:', error);
+    log.error('Error saving push subscription:', error);
     res.status(500).json({ error: 'Failed to save push subscription' });
   }
 });
@@ -717,7 +722,7 @@ app.delete('/api/push/subscribe', authenticateToken, async (req, res) => {
 
     res.status(204).send();
   } catch (error) {
-    console.error('Error removing push subscription:', error);
+    log.error('Error removing push subscription:', error);
     res.status(500).json({ error: 'Failed to remove push subscription' });
   }
 });
@@ -747,7 +752,7 @@ app.get('/api/lists', authenticateToken, async (req, res) => {
 
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching lists:', error);
+    log.error('Error fetching lists:', error);
     res.status(500).json({ error: 'Failed to fetch lists' });
   }
 });
@@ -798,7 +803,7 @@ app.get('/api/lists/:listId/tasks', authenticateToken, async (req, res) => {
 
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching tasks:', error);
+    log.error('Error fetching tasks:', error);
     res.status(500).json({ error: 'Failed to fetch tasks' });
   }
 });
@@ -833,7 +838,7 @@ app.post('/api/tasks/:taskId/toggle', authenticateToken, async (req, res) => {
 
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error toggling task:', error);
+    log.error('Error toggling task:', error);
     res.status(500).json({ error: 'Failed to toggle task' });
   }
 });
@@ -901,7 +906,7 @@ app.post('/api/lists', authenticateToken, async (req, res) => {
 
     res.status(201).json(newList);
   } catch (error) {
-    console.error('Error creating list:', error);
+    log.error('Error creating list:', error);
     res.status(500).json({ error: 'Failed to create list' });
   }
 });
@@ -984,7 +989,7 @@ app.put('/api/lists/:listId', authenticateToken, async (req, res) => {
     }
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error updating task list:', error);
+    log.error('Error updating task list:', error);
     res.status(500).json({ error: 'Failed to update task list' });
   }
 });
@@ -1020,7 +1025,7 @@ app.delete('/api/lists/:listId', authenticateToken, async (req, res) => {
 
     res.status(204).send();
   } catch (error) {
-    console.error('Error deleting task list:', error);
+    log.error('Error deleting task list:', error);
     res.status(500).json({ error: 'Failed to delete task list' });
   }
 });
@@ -1134,11 +1139,11 @@ app.post('/api/lists/:listId/templates', authenticateToken, async (req, res) => 
       }
     }
 
-    console.log(`Created template ${newTemplate.id}, task instance created=${shouldCreate}`);
+    log.info(`Created template ${newTemplate.id}, task instance created=${shouldCreate}`);
 
     res.status(201).json(newTemplate);
   } catch (error) {
-    console.error('Error creating task template:', error);
+    log.error('Error creating task template:', error);
     res.status(500).json({ error: 'Failed to create task template' });
   }
 });
@@ -1225,7 +1230,7 @@ app.put('/api/templates/:templateId', authenticateToken, async (req, res) => {
 
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error updating template:', error);
+    log.error('Error updating template:', error);
     res.status(500).json({ error: 'Failed to update template' });
   }
 });
@@ -1254,7 +1259,7 @@ app.delete('/api/templates/:templateId', authenticateToken, async (req, res) => 
     
     res.json({ message: 'Template deleted successfully' });
   } catch (error) {
-    console.error('Error deleting template:', error);
+    log.error('Error deleting template:', error);
     res.status(500).json({ error: 'Failed to delete template' });
   }
 });
@@ -1318,7 +1323,7 @@ app.put('/api/lists/:listId/templates/reorder', authenticateToken, async (req, r
     );
     res.json(result.rows);
   } catch (error) {
-    console.error('Error reordering templates:', error);
+    log.error('Error reordering templates:', error);
     res.status(500).json({ error: 'Failed to reorder templates' });
   }
 });
@@ -1336,7 +1341,7 @@ app.post('/api/user/reset', authenticateToken, async (req, res) => {
       date: new Date().toISOString().split('T')[0]
     });
   } catch (error) {
-    console.error('Error during manual reset:', error);
+    log.error('Error during manual reset:', error);
     res.status(500).json({ error: 'Failed to complete manual reset' });
   }
 });
@@ -1360,7 +1365,7 @@ app.post('/api/admin/reset-daily', authenticateToken, async (req, res) => {
       date: new Date().toISOString().split('T')[0]
     });
   } catch (error) {
-    console.error('Error during global daily reset:', error);
+    log.error('Error during global daily reset:', error);
     res.status(500).json({ error: 'Failed to complete global daily reset' });
   }
 });
@@ -1392,7 +1397,7 @@ app.get('/api/user/analytics', authenticateToken, async (req, res) => {
     
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching user analytics:', error);
+    log.error('Error fetching user analytics:', error);
     res.status(500).json({ error: 'Failed to fetch analytics' });
   }
 });
@@ -1413,7 +1418,7 @@ app.get('/api/user/reset-history', authenticateToken, async (req, res) => {
     
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching reset history:', error);
+    log.error('Error fetching reset history:', error);
     res.status(500).json({ error: 'Failed to fetch reset history' });
   }
 });
@@ -1429,7 +1434,7 @@ app.get('/api/labels', authenticateToken, async (req, res) => {
     );
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching labels:', error);
+    log.error('Error fetching labels:', error);
     res.status(500).json({ error: 'Failed to fetch labels' });
   }
 });
@@ -1452,7 +1457,7 @@ app.post('/api/labels', authenticateToken, async (req, res) => {
     );
     res.status(201).json(result.rows[0]);
   } catch (error) {
-    console.error('Error creating label:', error);
+    log.error('Error creating label:', error);
     res.status(500).json({ error: 'Failed to create label' });
   }
 });
@@ -1486,7 +1491,7 @@ app.put('/api/labels/:labelId', authenticateToken, async (req, res) => {
     }
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error updating label:', error);
+    log.error('Error updating label:', error);
     res.status(500).json({ error: 'Failed to update label' });
   }
 });
@@ -1504,7 +1509,7 @@ app.delete('/api/labels/:labelId', authenticateToken, async (req, res) => {
     }
     res.status(204).send();
   } catch (error) {
-    console.error('Error deleting label:', error);
+    log.error('Error deleting label:', error);
     res.status(500).json({ error: 'Failed to delete label' });
   }
 });
@@ -1536,7 +1541,7 @@ app.get('/api/templates/:templateId/subtasks', authenticateToken, async (req, re
 
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching subtasks:', error);
+    log.error('Error fetching subtasks:', error);
     res.status(500).json({ error: 'Failed to fetch subtasks' });
   }
 });
@@ -1562,7 +1567,7 @@ app.get('/api/lists/:listId/shares', authenticateToken, async (req, res) => {
     );
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching shares:', error);
+    log.error('Error fetching shares:', error);
     res.status(500).json({ error: 'Failed to fetch shares' });
   }
 });
@@ -1606,7 +1611,7 @@ app.post('/api/lists/:listId/shares', authenticateToken, async (req, res) => {
 
     res.status(201).json(result.rows[0]);
   } catch (error) {
-    console.error('Error sharing list:', error);
+    log.error('Error sharing list:', error);
     res.status(500).json({ error: 'Failed to share list' });
   }
 });
@@ -1648,7 +1653,7 @@ app.delete('/api/lists/:listId/shares/:pubkey', authenticateToken, async (req, r
     }
     res.status(204).send();
   } catch (error) {
-    console.error('Error removing share:', error);
+    log.error('Error removing share:', error);
     res.status(500).json({ error: 'Failed to remove share' });
   }
 });
@@ -1728,7 +1733,7 @@ app.post('/api/lists/:listId/transfer', authenticateToken, async (req, res) => {
       client.release();
     }
   } catch (error) {
-    console.error('Error transferring ownership:', error);
+    log.error('Error transferring ownership:', error);
     res.status(500).json({ error: 'Failed to transfer ownership' });
   }
 });
@@ -1744,7 +1749,7 @@ app.get('/api/user/export', authenticateToken, async (req, res) => {
     res.set('Content-Disposition', `attachment; filename="cloistr-tasks-export-${new Date().toISOString().split('T')[0]}.json"`);
     res.json(exportData);
   } catch (error) {
-    console.error('Error exporting data:', error);
+    log.error('Error exporting data:', error);
     res.status(500).json({ error: 'Failed to export data' });
   }
 });
@@ -1808,7 +1813,7 @@ app.post('/api/user/import', async (req, res) => {
       client.release();
     }
   } catch (error) {
-    console.error('Error importing data:', error);
+    log.error('Error importing data:', error);
     res.status(500).json({ error: 'Failed to import data' });
   } finally {
     req.freeImportSlot();
@@ -1826,7 +1831,7 @@ app.post('/api/user/ical-token', authenticateToken, async (req, res) => {
   try {
     const token = crypto.randomBytes(32).toString('hex');
     const result = await pool.query(
-      `UPDATE user_settings SET ical_token = $1 WHERE user_id = $2 RETURNING ical_token`,
+      `UPDATE user_settings SET ical_token = $1, ical_ended_at = NULL WHERE user_id = $2 RETURNING ical_token`,
       [token, req.user.id],
     );
     if (result.rows.length === 0) {
@@ -1834,7 +1839,7 @@ app.post('/api/user/ical-token', authenticateToken, async (req, res) => {
     }
     res.json({ ical_token: result.rows[0].ical_token });
   } catch (error) {
-    console.error('Error generating iCal token:', error);
+    log.error('Error generating iCal token:', error);
     res.status(500).json({ error: 'Failed to generate iCal token' });
   }
 });
@@ -1843,12 +1848,14 @@ app.post('/api/user/ical-token', authenticateToken, async (req, res) => {
 app.get('/api/user/ical-token', authenticateToken, async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT ical_token FROM user_settings WHERE user_id = $1',
+      'SELECT ical_token, ical_ended_at FROM user_settings WHERE user_id = $1',
       [req.user.id],
     );
-    res.json({ ical_token: result.rows[0]?.ical_token || null });
+    const { ical_token = null, ical_ended_at = null } = result.rows[0] || {};
+    // ended: we ended the last address (migration 035) and no new one was made.
+    res.json({ ical_token, ended: !ical_token && ical_ended_at !== null });
   } catch (error) {
-    console.error('Error fetching iCal token:', error);
+    log.error('Error fetching iCal token:', error);
     res.status(500).json({ error: 'Failed to fetch iCal token' });
   }
 });
@@ -1862,7 +1869,7 @@ app.delete('/api/user/ical-token', authenticateToken, async (req, res) => {
     );
     res.status(204).send();
   } catch (error) {
-    console.error('Error revoking iCal token:', error);
+    log.error('Error revoking iCal token:', error);
     res.status(500).json({ error: 'Failed to revoke iCal token' });
   }
 });
@@ -1905,7 +1912,8 @@ app.get('/api/ical/:token.ics', async (req, res) => {
       [token],
     );
     if (userResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Feed not found' });
+      // No content: a calendar app must show an error, not an empty calendar.
+      return res.status(404).end();
     }
     const userId = userResult.rows[0].user_id;
 
@@ -1999,7 +2007,7 @@ app.get('/api/ical/:token.ics', async (req, res) => {
     res.set('Content-Disposition', 'inline; filename="ritual-forge.ics"');
     res.send(body);
   } catch (error) {
-    console.error('Error serving iCal feed:', error);
+    log.error('Error serving iCal feed:', error);
     res.status(500).json({ error: 'Failed to serve iCal feed' });
   }
 });
@@ -2092,7 +2100,7 @@ app.get('/api/boards/:listId', authenticateToken, async (req, res) => {
 
     res.json({ columns, access, tags: tagResult.rows });
   } catch (error) {
-    console.error('Error fetching board:', error);
+    log.error('Error fetching board:', error);
     res.status(500).json({ error: 'Failed to fetch board' });
   }
 });
@@ -2127,7 +2135,7 @@ app.get('/api/cards', authenticateTokenOrNip98(() => pool), async (req, res) => 
 
     res.json(result.rows.map(r => ({ ...r, url: '/card/' + r.id })));
   } catch (error) {
-    console.error('Error listing cards:', error);
+    log.error('Error listing cards:', error);
     res.status(500).json({ error: 'Failed to list cards' });
   }
 });
@@ -2160,7 +2168,7 @@ app.get('/api/cards/:cardId', authenticateToken, async (req, res) => {
 
     res.json({ id: Number(cardId), list_id: listId, column_id: columnId, access });
   } catch (error) {
-    console.error('Error resolving card:', error);
+    log.error('Error resolving card:', error);
     res.status(500).json({ error: 'Failed to resolve card' });
   }
 });
@@ -2180,7 +2188,7 @@ const linkCard = (needed) => async (req, res, next) => {
     if (!hasAccess(access, needed)) return res.status(403).json({ error: 'Access denied' });
     next();
   } catch (error) {
-    console.error('Error checking card access:', error);
+    log.error('Error checking card access:', error);
     res.status(500).json({ error: 'Failed to open card' });
   }
 };
@@ -2194,7 +2202,7 @@ app.get('/api/cards/:cardId/links', personOrApp, linkCard('read'), async (req, r
     );
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching card links:', error);
+    log.error('Error fetching card links:', error);
     res.status(500).json({ error: 'Failed to load links' });
   }
 });
@@ -2219,7 +2227,7 @@ app.post('/api/cards/:cardId/links', personOrApp, linkCard('write'), async (req,
       'SELECT id, url, title, added_by, created_at FROM card_links WHERE card_id = $1 AND url = $2', [cardId, url]);
     res.json(existing.rows[0]);
   } catch (error) {
-    console.error('Error adding card link:', error);
+    log.error('Error adding card link:', error);
     res.status(500).json({ error: 'Failed to add link' });
   }
 });
@@ -2231,7 +2239,7 @@ app.delete('/api/cards/:cardId/links/:linkId', personOrApp, linkCard('write'), a
     if (!result.rowCount) return res.status(404).json({ error: 'Link not found' });
     res.status(204).send();
   } catch (error) {
-    console.error('Error removing card link:', error);
+    log.error('Error removing card link:', error);
     res.status(500).json({ error: 'Failed to remove link' });
   }
 });
@@ -2263,7 +2271,7 @@ app.post('/api/boards/:listId/columns', authenticateToken, async (req, res) => {
 
     res.status(201).json({ ...result.rows[0], access });
   } catch (error) {
-    console.error('Error creating column:', error);
+    log.error('Error creating column:', error);
     res.status(500).json({ error: 'Failed to create column' });
   }
 });
@@ -2302,7 +2310,7 @@ app.put('/api/boards/:listId/columns/:columnId', authenticateToken, async (req, 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Column not found' });
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error updating column:', error);
+    log.error('Error updating column:', error);
     res.status(500).json({ error: 'Failed to update column' });
   }
 });
@@ -2322,7 +2330,7 @@ app.delete('/api/boards/:listId/columns/:columnId', authenticateToken, async (re
     if (result.rows.length === 0) return res.status(404).json({ error: 'Column not found' });
     res.status(204).send();
   } catch (error) {
-    console.error('Error deleting column:', error);
+    log.error('Error deleting column:', error);
     res.status(500).json({ error: 'Failed to delete column' });
   }
 });
@@ -2397,7 +2405,7 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
     notifyBoardContributors(
       pool, listId, req.user.id, 'New card',
       `"${card.title}" was added to the board`,
-    ).catch((err) => console.error('Push notification failed (card_created):', err));
+    ).catch((err) => log.error('Push notification failed (card_created):', err));
 
     res.status(201).json({ ...card, access });
   } catch (error) {
@@ -2427,9 +2435,7 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
         // The index fired but this board has no such card, which means the
         // index and this query disagree. Say so rather than crashing on
         // undefined; a 500 with no explanation is how the last one hid.
-        console.error('card dedup: index fired but no row on this board', {
-          listId: req.params.listId, externalSource: req.body.externalSource,
-        });
+        log.error('card dedup: index fired but no row on board', Number(req.params.listId));
         return res.status(409).json({ error: 'Card with this external id already exists' });
       }
       // Access is re-resolved rather than reused: the `access` from the try
@@ -2441,7 +2447,7 @@ app.post('/api/boards/:listId/cards', authenticateToken, async (req, res) => {
       const dupAccess = await listAccess(pool, dup.list_id, req.user.id);
       return res.status(200).json({ ...dup, access: dupAccess });
     }
-    console.error('Error creating card:', error);
+    log.error('Error creating card:', error);
     res.status(500).json({ error: 'Failed to create card' });
   }
 });
@@ -2487,7 +2493,7 @@ app.put('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, res)
     if (result.rows.length === 0) return res.status(404).json({ error: 'Card not found' });
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error updating card:', error);
+    log.error('Error updating card:', error);
     res.status(500).json({ error: 'Failed to update card' });
   }
 });
@@ -2537,11 +2543,11 @@ app.post('/api/boards/:listId/cards/:cardId/move', authenticateToken, async (req
     notifyBoardContributors(
       pool, listId, req.user.id, 'Card moved',
       `"${card.title}" was moved to "${colCheck.rows[0].name}"`,
-    ).catch((err) => console.error('Push notification failed (card_moved):', err));
+    ).catch((err) => log.error('Push notification failed (card_moved):', err));
 
     res.json(card);
   } catch (error) {
-    console.error('Error moving card:', error);
+    log.error('Error moving card:', error);
     res.status(500).json({ error: 'Failed to move card' });
   }
 });
@@ -2568,7 +2574,7 @@ app.delete('/api/boards/:listId/cards/:cardId', authenticateToken, async (req, r
 
     res.status(204).send();
   } catch (error) {
-    console.error('Error deleting card:', error);
+    log.error('Error deleting card:', error);
     res.status(500).json({ error: 'Failed to delete card' });
   }
 });
@@ -2592,7 +2598,7 @@ app.get('/api/boards/:listId/cards/:cardId/comments', authenticateToken, async (
 
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching comments:', error);
+    log.error('Error fetching comments:', error);
     res.status(500).json({ error: 'Failed to fetch comments' });
   }
 });
@@ -2639,7 +2645,7 @@ app.post('/api/boards/:listId/cards/:cardId/comments', authenticateToken, async 
     notifyBoardContributors(
       pool, listId, req.user.id, 'New comment',
       comment.body.length > 140 ? comment.body.slice(0, 140) + '…' : comment.body,
-    ).catch((err) => console.error('Push notification failed (comment_created):', err));
+    ).catch((err) => log.error('Push notification failed (comment_created):', err));
 
     res.status(201).json({ ...comment, access });
   } catch (error) {
@@ -2656,7 +2662,7 @@ app.post('/api/boards/:listId/cards/:cardId/comments', authenticateToken, async 
       }
       return res.status(200).json(existing.rows[0]);
     }
-    console.error('Error creating comment:', error);
+    log.error('Error creating comment:', error);
     res.status(500).json({ error: 'Failed to create comment' });
   }
 });
@@ -2678,7 +2684,7 @@ app.put('/api/boards/:listId/comments/:commentId', authenticateToken, async (req
     if (result.rows.length === 0) return res.status(404).json({ error: 'Comment not found or not yours' });
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error updating comment:', error);
+    log.error('Error updating comment:', error);
     res.status(500).json({ error: 'Failed to update comment' });
   }
 });
@@ -2715,7 +2721,7 @@ app.delete('/api/boards/:listId/comments/:commentId', authenticateToken, async (
     if (result.rows.length === 0) return res.status(404).json({ error: 'Comment not found or not yours' });
     res.status(204).send();
   } catch (error) {
-    console.error('Error deleting comment:', error);
+    log.error('Error deleting comment:', error);
     res.status(500).json({ error: 'Failed to delete comment' });
   }
 });
@@ -2739,7 +2745,7 @@ app.get('/api/boards/:listId/comments', authenticateToken, async (req, res) => {
 
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching board comments:', error);
+    log.error('Error fetching board comments:', error);
     res.status(500).json({ error: 'Failed to fetch board comments' });
   }
 });
@@ -2788,7 +2794,7 @@ app.post('/api/boards/:listId/comments', authenticateToken, async (req, res) => 
     notifyBoardContributors(
       pool, listId, req.user.id, 'New comment',
       comment.body.length > 140 ? comment.body.slice(0, 140) + '…' : comment.body,
-    ).catch((err) => console.error('Push notification failed (comment_created):', err));
+    ).catch((err) => log.error('Push notification failed (comment_created):', err));
 
     res.status(201).json({ ...comment, access });
   } catch (error) {
@@ -2804,7 +2810,7 @@ app.post('/api/boards/:listId/comments', authenticateToken, async (req, res) => 
       }
       return res.status(200).json(existing.rows[0]);
     }
-    console.error('Error creating board comment:', error);
+    log.error('Error creating board comment:', error);
     res.status(500).json({ error: 'Failed to create board comment' });
   }
 });
@@ -2942,7 +2948,7 @@ app.get('/api/public/boards/:listId', optionalAuth, async (req, res) => {
 
     res.json({ board: boardCheck.rows[0], columns });
   } catch (error) {
-    console.error('Error fetching public board:', error);
+    log.error('Error fetching public board:', error);
     res.status(500).json({ error: 'Failed to fetch public board' });
   }
 });
@@ -2961,7 +2967,7 @@ app.get('/api/boards/:listId/tags', authenticateToken, async (req, res) => {
     );
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching board tags:', error);
+    log.error('Error fetching board tags:', error);
     res.status(500).json({ error: 'Failed to fetch board tags' });
   }
 });
@@ -2985,7 +2991,7 @@ app.post('/api/boards/:listId/tags', authenticateToken, async (req, res) => {
     if (error.code === '23505') {
       return res.status(409).json({ error: 'A tag with that name already exists on this board' });
     }
-    console.error('Error creating board tag:', error);
+    log.error('Error creating board tag:', error);
     res.status(500).json({ error: 'Failed to create board tag' });
   }
 });
@@ -3011,7 +3017,7 @@ app.put('/api/boards/:listId/tags/:tagId', authenticateToken, async (req, res) =
     if (error.code === '23505') {
       return res.status(409).json({ error: 'A tag with that name already exists on this board' });
     }
-    console.error('Error updating board tag:', error);
+    log.error('Error updating board tag:', error);
     res.status(500).json({ error: 'Failed to update board tag' });
   }
 });
@@ -3030,7 +3036,7 @@ app.delete('/api/boards/:listId/tags/:tagId', authenticateToken, async (req, res
     if (result.rows.length === 0) return res.status(404).json({ error: 'Tag not found' });
     res.json({ deleted: true });
   } catch (error) {
-    console.error('Error deleting board tag:', error);
+    log.error('Error deleting board tag:', error);
     res.status(500).json({ error: 'Failed to delete board tag' });
   }
 });
@@ -3058,7 +3064,7 @@ app.post('/api/boards/:listId/cards/:cardId/tags', authenticateToken, async (req
     );
     res.status(201).json({ cardId: Number(cardId), tagId: Number(tagId) });
   } catch (error) {
-    console.error('Error attaching tag to card:', error);
+    log.error('Error attaching tag to card:', error);
     res.status(500).json({ error: 'Failed to attach tag' });
   }
 });
@@ -3076,7 +3082,7 @@ app.delete('/api/boards/:listId/cards/:cardId/tags/:tagId', authenticateToken, a
     );
     res.json({ deleted: true });
   } catch (error) {
-    console.error('Error detaching tag from card:', error);
+    log.error('Error detaching tag from card:', error);
     res.status(500).json({ error: 'Failed to detach tag' });
   }
 });
@@ -3096,7 +3102,7 @@ app.get('/api/boards/:listId/cards/:cardId/checklist', authenticateToken, async 
     );
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching checklist:', error);
+    log.error('Error fetching checklist:', error);
     res.status(500).json({ error: 'Failed to fetch checklist' });
   }
 });
@@ -3121,7 +3127,7 @@ app.post('/api/boards/:listId/cards/:cardId/checklist', authenticateToken, async
     );
     res.status(201).json(result.rows[0]);
   } catch (error) {
-    console.error('Error creating checklist item:', error);
+    log.error('Error creating checklist item:', error);
     res.status(500).json({ error: 'Failed to create checklist item' });
   }
 });
@@ -3146,7 +3152,7 @@ app.put('/api/boards/:listId/cards/:cardId/checklist/:itemId', authenticateToken
     if (result.rows.length === 0) return res.status(404).json({ error: 'Checklist item not found' });
     res.json(result.rows[0]);
   } catch (error) {
-    console.error('Error updating checklist item:', error);
+    log.error('Error updating checklist item:', error);
     res.status(500).json({ error: 'Failed to update checklist item' });
   }
 });
@@ -3165,7 +3171,7 @@ app.delete('/api/boards/:listId/cards/:cardId/checklist/:itemId', authenticateTo
     if (result.rows.length === 0) return res.status(404).json({ error: 'Checklist item not found' });
     res.json({ deleted: true });
   } catch (error) {
-    console.error('Error deleting checklist item:', error);
+    log.error('Error deleting checklist item:', error);
     res.status(500).json({ error: 'Failed to delete checklist item' });
   }
 });
@@ -3189,7 +3195,7 @@ app.put('/api/boards/:listId/cards/:cardId/checklist-reorder', authenticateToken
     await Promise.all(updates);
     res.json({ reordered: true });
   } catch (error) {
-    console.error('Error reordering checklist:', error);
+    log.error('Error reordering checklist:', error);
     res.status(500).json({ error: 'Failed to reorder checklist' });
   }
 });
@@ -3213,7 +3219,7 @@ app.get('/api/boards/:listId/activity', authenticateToken, async (req, res) => {
 
     res.json(result.rows);
   } catch (error) {
-    console.error('Error fetching board activity:', error);
+    log.error('Error fetching board activity:', error);
     res.status(500).json({ error: 'Failed to fetch board activity' });
   }
 });
@@ -3231,7 +3237,7 @@ app.use((error, req, res, next) => {
   if (error.type === 'entity.too.large') {
     return res.status(413).json({ error: 'That is too large to send' });
   }
-  console.error('Unhandled error:', error);
+  log.error('Unhandled error:', error);
   res.status(500).json({ error: 'Internal server error' });
 });
 
@@ -3242,7 +3248,7 @@ app.use((req, res) => {
 
 // Graceful shutdown
 process.on('SIGTERM', async () => {
-  console.log('SIGTERM received, shutting down gracefully');
+  log.info('SIGTERM received, shutting down gracefully');
   if (pool) {
     await pool.end();
   }
@@ -3250,7 +3256,7 @@ process.on('SIGTERM', async () => {
 });
 
 process.on('SIGINT', async () => {
-  console.log('SIGINT received, shutting down gracefully');
+  log.info('SIGINT received, shutting down gracefully');
   if (pool) {
     await pool.end();
   }

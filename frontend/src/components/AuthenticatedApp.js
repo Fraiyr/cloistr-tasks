@@ -11,6 +11,7 @@ import LabelManager from './LabelManager';
 import BoardView from './BoardView';
 import { isSharedList, shareLabel, canWriteList } from '../lib/accessHelpers';
 import NotificationsOffBar from './NotificationsOffBar';
+import CalendarEndedBar from './CalendarEndedBar';
 import { registerServiceWorkerIfGranted } from '../lib/push';
 import { serviceConfig } from '../lib/serviceConfig';
 import {
@@ -689,6 +690,8 @@ function AuthenticatedApp() {
       )}
 
       <NotificationsOffBar pubkey={user?.pubkey} apiCall={apiCall} />
+      {/* Not over Settings, which says it itself; asks again when Settings closes. */}
+      {!showSettings && <CalendarEndedBar pubkey={user?.pubkey} apiCall={apiCall} onOpenSettings={() => setShowSettings(true)} />}
 
       {undoLists.length > 0 && (
         <div className="undo-toast" role="status">

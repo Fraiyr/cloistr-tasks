@@ -21,6 +21,7 @@
 import crypto from 'crypto';
 import { verifyEvent } from 'nostr-tools/pure';
 import { authenticateToken } from './auth.js';
+import { log } from '../lib/log.js';
 
 export const NIP98_KIND = 27235;
 export const NIP98_WINDOW_SECONDS = 60;
@@ -114,16 +115,16 @@ export function authenticateTokenOrNip98(getPool) {
     const event = parseNip98Header(header);
     const result = checkNip98Event(event, { url: expectedRequestUrl(req), method: req.method, body: req.rawBody });
     if (result.startsWith('!')) {
-      console.warn('NIP-98 rejected:', result.slice(1));
+      log.warn('NIP-98 rejected:', result.slice(1));
       return res.status(401).json({ error: 'Invalid NIP-98 authorization' });
     }
     try {
       if (!(await claimEventId(getPool(), event.id))) {
-        console.warn('NIP-98 rejected: replayed event');
+        log.warn('NIP-98 rejected: replayed event');
         return res.status(401).json({ error: 'Invalid NIP-98 authorization' });
       }
     } catch (error) {
-      console.error('NIP-98 replay check failed:', error);
+      log.error('NIP-98 replay check failed:', error);
       return res.status(500).json({ error: 'Authorization check failed' });
     }
     req.user = { id: result, pubkey: result, roles: [] };

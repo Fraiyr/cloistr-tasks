@@ -55,7 +55,7 @@ describe('showCardInAddressBar', () => {
   beforeEach(() => {
     calls = [];
     globalThis.window = {
-      location: { pathname: '/', search: '?q=bug' },
+      location: { pathname: '/', search: '', hash: '#q=bug' },
       history: { replaceState: (_s, _t, url) => calls.push(url) },
     };
   });
@@ -63,13 +63,13 @@ describe('showCardInAddressBar', () => {
 
   test('points at the card and keeps board filters', () => {
     showCardInAddressBar(231);
-    expect(calls).toEqual(['/card/231?q=bug']);
+    expect(calls).toEqual(['/card/231#q=bug']);
   });
 
   test('goes back to / when the card closes', () => {
     window.location.pathname = '/card/231';
     showCardInAddressBar(null);
-    expect(calls).toEqual(['/?q=bug']);
+    expect(calls).toEqual(['/#q=bug']);
   });
 
   test('does nothing when already there', () => {
