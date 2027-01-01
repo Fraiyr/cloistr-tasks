@@ -535,8 +535,8 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
                   </button>
                 </div>
                 <small style={{ color: 'var(--text-secondary)' }}>
-                  Anyone with this address can see your task titles and due dates. If yours is from before 2027,
-                  please make a new one. The old one then stops working, so give the new one to every calendar
+                  Anyone with this address can see your task titles and due dates. If you made yours before
+                  5 January 2027, please make a new one. The old one then stops working, so give the new one to every calendar
                   that used it. Revoke ends it without a new one.
                 </small>
               </div>
@@ -563,9 +563,10 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
               </button>
               <small style={{ color: 'var(--text-secondary)' }}>
                 Ends every sign-in to Tasks made so far, also in browsers you no longer have, and stops
-                notifications everywhere. A device that is
-                still signed in to Cloistr can open Tasks again, so if you lost one, sign out everywhere in
-                your Cloistr account too. That alone can take up to 24 hours to reach Tasks; this does not wait.
+                notifications everywhere. <strong>If you lost a device:</strong> first sign out everywhere in
+                your Cloistr account, then press this button (sign in here again if that signed you out). The
+                other way round, the device can sign in to Tasks again. Without this button, Tasks can stay
+                open there for up to 24 hours, and notifications can go on for up to 30 days.
               </small>
               {signOutFailed && <p role="alert" style={{ color: 'var(--error)' }}>That did not work. Nothing has changed; please try again.</p>}
             </div>
