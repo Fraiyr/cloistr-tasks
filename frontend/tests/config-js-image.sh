@@ -37,11 +37,13 @@ export CLOISTR_RELAY_URL=$EXPECT_RELAY_URL \
        CLOISTR_DISCOVERY_URL=$EXPECT_DISCOVERY_URL \
        CLOISTR_APP_URL=$EXPECT_APP_URL \
        CLOISTR_ENVIRONMENT=$EXPECT_ENVIRONMENT
+# A closed port: a job inside the cluster would otherwise call a real backend.
+export TASKS_BACKEND_HOST=127.0.0.1:9
 start_nginx || exit 1
 sh "$here/config-js.sh" configured http://127.0.0.1:8080 || fail=1
 
 # 3. What the log says about requests, also when the backend does not answer
-#    (nothing listens there): route and status, and nothing of the secrets.
+#    (nothing listens on port 9): route and status, and nothing of the secrets.
 before=$(wc -l </tmp/nginx-start.log)
 ask() { wget -qO- -U zzbrowser --header 'Referer: http://x/list/1?q=zzbefore' --header 'X-Forwarded-For: 203.0.113.9' "http://127.0.0.1:8080$1" >/dev/null 2>&1; }
 ask /api/ical/zzcalendar.ics; ask '/api/zzpath?q=zzquery'; ask '/list/7?q=zzquery'; ask /assets/zzfile.js
