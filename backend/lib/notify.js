@@ -9,6 +9,9 @@
 
 import webpush from 'web-push';
 import { log } from './log.js';
+import { PushAgent, pushUrl } from './pushAddress.js';
+
+const agent = new PushAgent();
 
 // web-push holds VAPID config at module scope. Configure lazily on first
 // use rather than at import time, so tests that never set the env vars
@@ -107,9 +110,12 @@ export async function subscriptionsFor(pool, pubkeys) {
 
 async function sendOne(pool, sub, payload) {
   try {
+    const endpoint = pushUrl(sub.endpoint);
+    if (!endpoint) return void log.warn('Push not sent: address refused');
     await webpush.sendNotification(
-      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      { endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       payload,
+      { agent },
     );
   } catch (error) {
     // 404/410 means the push service has permanently invalidated this

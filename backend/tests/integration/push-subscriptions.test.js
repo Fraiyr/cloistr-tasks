@@ -84,6 +84,13 @@ describe('POST /api/push/subscribe', () => {
     expect(res.status).toBe(401);
   });
 
+  test('rejects an address that is not a public https name', async () => {
+    for (const endpoint of ['https://10.0.0.1/x', 'http://push.example/x', 'https://push.example:6443/x', 'https://10.0.0.1;.push.example/x', { a: 1 }]) {
+      const res = await request.post('/api/push/subscribe').set('Authorization', authHeader(USER_A)).send({ endpoint, keys: { p256dh: 'p', auth: 'a' } });
+      expect(res.status).toBe(400);
+    }
+  });
+
   test('rejects a missing endpoint', async () => {
     const res = await request
       .post('/api/push/subscribe')

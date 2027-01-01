@@ -16,6 +16,7 @@ import { accessLog } from './lib/accessLog.js';
 import { authenticateTokenOrNip98, checkAddress } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
+import { pushUrl } from './lib/pushAddress.js';
 import { buildExport } from './lib/dataExport.js';
 import { cleanLinkUrl, cleanLinkTitle, LINK_TITLE_MAX } from './lib/cardLinks.js';
 import { startToday, startTodayQuietly, listDay } from './lib/dailyTasks.js';
@@ -686,6 +687,7 @@ app.post('/api/push/subscribe', authenticateToken, async (req, res) => {
     if (!endpoint || !keys || !keys.p256dh || !keys.auth) {
       return res.status(400).json({ error: 'endpoint and keys.p256dh/keys.auth are required' });
     }
+    if (!pushUrl(endpoint)) return res.status(400).json({ error: 'endpoint must be a public https address on port 443' });
 
     await pool.query(`
       INSERT INTO push_subscriptions (user_pubkey, endpoint, p256dh, auth, session_id, signed_in_at)
