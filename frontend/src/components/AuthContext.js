@@ -33,6 +33,8 @@ const signInRefused = (response) => [401, 403].includes(response.status);
 // Retry-After says, then stop. The next request or page load checks again.
 const MAX_RETRIES = 5;
 const RETRY_MS = 60 * 1000;
+// After a refusal the connected key signs in again by itself, this often at most.
+const SIGN_IN_AGAIN_MS = 60 * 1000;
 // Every request names the account this tab shows; the server refuses it (409)
 // when the token is somebody else's.
 const named = (pubkey) => (pubkey ? { 'X-Tasks-Account': pubkey } : {});
@@ -110,6 +112,7 @@ export const AuthProvider = ({ children }) => {
   // The server ended the sign-in, not the person: the connected key signs in again.
   const [refusals, setRefusals] = useState(0);
   const refusalsSeenRef = useRef(0);
+  const signedInAgainAtRef = useRef(0);
 
   const refreshTimerRef = useRef(null);
   const retriesRef = useRef(0);
@@ -650,6 +653,10 @@ export const AuthProvider = ({ children }) => {
     if (refusals !== refusalsSeenRef.current) {
       refusalsSeenRef.current = refusals;
       activePubkeyRef.current = null;
+      // Refused again so soon: trying on would go round without end. The sign-in
+      // screen it is; the same key works there, as it connects anew.
+      if (Date.now() - signedInAgainAtRef.current < SIGN_IN_AGAIN_MS) return;
+      signedInAgainAtRef.current = Date.now();
     }
 
     // Already signed in to tasks with this key — leave it alone.

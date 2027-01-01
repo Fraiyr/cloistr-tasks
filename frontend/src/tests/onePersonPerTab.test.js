@@ -11,7 +11,7 @@
  * browser sends for it. The server is a stub that answers by token.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { vi } from 'vitest';
 
@@ -25,12 +25,13 @@ import { AuthProvider, useAuth } from '../components/AuthContext';
 const ANNA = 'a'.repeat(64), BEN = 'b'.repeat(64);
 const later = (ms = 4 * 60_000) => new Date(Date.now() + ms).toISOString();
 const reply = (status, body = {}) => new Response(JSON.stringify(body), { status });
-let refuseLists, drawn, sent, named, stale, renewal, wrongToken;
+let loadsLists, refuseLists, drawn, sent, named, stale, renewal, wrongToken;
 
 const owner = (token) => (token?.startsWith('anna') ? ANNA : token?.startsWith('ben') ? BEN : null);
 
 const Form = ({ apiCall }) => {
   const [text, setText] = useState('');
+  useEffect(() => { if (loadsLists) apiCall('/lists').catch(() => {}); }, []);
   return (
     <>
       <input aria-label="Title" value={text} onChange={e => setText(e.target.value)} />
@@ -75,6 +76,7 @@ beforeEach(() => {
   nostr.authState = {};
   nostr.signer = null;
   refuseLists = false;
+  loadsLists = false;
   drawn = [];
   sent = [];
   named = [];
@@ -272,14 +274,34 @@ describe('signing in again on the same page', () => {
     expect(localStorage.getItem('access_token')).toBe('anna-9');
   });
 
-  test('refused again right after renewing: once more by the key, not in a circle', async () => {
+  test('a server that refuses every fresh sign-in: one try by itself, then the sign-in screen', async () => {
+    loadsLists = true; // as the real page does, each time somebody is signed in
     const view = await openAsAnna();
     await connect(view, ANNA);
     refuseLists = true;
     await press('Save');
-    await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(await screen.findByText('Anna')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
     expect(sent.filter(([path]) => path === '/auth/verify')).toHaveLength(1);
+    expect(screen.getByText('signed out')).toBeTruthy();
+
+    // The server is well again, and the person presses Sign In with the same key.
+    refuseLists = false;
+    await connect(view, ANNA);
+    expect(await screen.findByText('Anna')).toBeTruthy();
+    expect(sent.filter(([path]) => path === '/auth/verify')).toHaveLength(2);
+  });
+
+  test('refused again more than a minute later: by itself once more', async () => {
+    const view = await openAsAnna();
+    await connect(view, ANNA);
+    stale.add('anna-1');
+    await press('Save');
+    expect(await screen.findByText('Anna')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    stale.add('anna-9');
+    await press('Save');
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(sent.filter(([path]) => path === '/auth/verify')).toHaveLength(2);
   });
 
   test('with no key connected it is the sign-in screen', async () => {
