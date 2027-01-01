@@ -8,7 +8,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { vi } from 'vitest';
 import NotificationsOffBar from '../components/NotificationsOffBar';
-import { stopPushHere } from '../lib/push';
+import { claimPush, stopPushHere, subscribeToPush } from '../lib/push';
 
 const ANNA = 'a'.repeat(64), BEN = 'b'.repeat(64);
 const TEXT = /Notifications were turned off when you were signed out/;
@@ -103,4 +103,18 @@ test('says nothing to someone who never had them on', async () => {
   open(ANNA);
   await settle();
   expect(document.body.textContent).toBe('');
+});
+
+test('a service the server never sends to: said so, and not left looking as if on', async () => {
+  const refuse = async (url) => (url === '/push/subscribe' ? { ok: false, json: async () => ({ code: 'PUSH_SERVICE_UNKNOWN' }) } : apiCall(url));
+  await expect(subscribeToPush(refuse)).rejects.toThrow(/service we do not support/);
+  expect(active).toBeNull();
+  await subscribeToPush(apiCall);
+  await claimPush(ANNA, refuse);
+  expect(active).toBeNull();
+});
+
+test('a passing trouble on the server leaves them on', async () => {
+  await claimPush(ANNA, async () => ({ ok: false, json: async () => { throw new Error('no json'); } }));
+  expect(active).not.toBeNull();
 });

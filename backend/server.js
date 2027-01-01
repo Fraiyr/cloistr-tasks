@@ -687,7 +687,7 @@ app.post('/api/push/subscribe', authenticateToken, async (req, res) => {
     if (!endpoint || !keys || !keys.p256dh || !keys.auth) {
       return res.status(400).json({ error: 'endpoint and keys.p256dh/keys.auth are required' });
     }
-    if (!pushUrl(endpoint)) return res.status(400).json({ error: 'endpoint must be a public https address on port 443' });
+    if (!pushUrl(endpoint)) return res.status(400).json({ error: 'Tasks does not know this push service', code: 'PUSH_SERVICE_UNKNOWN' });
 
     await pool.query(`
       INSERT INTO push_subscriptions (user_pubkey, endpoint, p256dh, auth, session_id, signed_in_at)

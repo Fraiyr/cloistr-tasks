@@ -47,6 +47,9 @@ PORT=3000
 DATABASE_URL=postgresql://user:password@localhost/ritual_forge
 JWT_SECRET=your-secure-secret-change-in-production
 JWT_EXPIRES_IN=24h
+# Optional. Notifications go only to the push services of Chrome, Firefox, Safari
+# and Edge. Add others by name, or '*' for any public one:
+# PUSH_SERVICES=ntfy.example.com, *.push.example.com
 ```
 
 Frontend `.env`:

@@ -1,6 +1,6 @@
 // A notification address comes from the browser, so anybody signed in can name
-// one, and this server calls it. Only https on port 443, only to the public
-// internet, never to ourselves. What a name points to can change after it was
+// one, and this server calls it. Only the browsers' own push services, only https
+// on port 443, only to the public internet, never to ourselves. What a name points to can change after it was
 // saved, so that is checked on the very answer the connection is made with.
 import dns from 'node:dns';
 import https from 'node:https';
@@ -30,6 +30,12 @@ export function isPublicAddress(address) {
 
 const refused = (why) => Object.assign(new Error('Notification address refused: ' + why), { code: 'PUSH_ADDRESS_REFUSED' });
 
+// Chrome and everything built on it, Firefox, Safari, Edge. A server of your own
+// adds others with PUSH_SERVICES='ntfy.example, *.push.example'; '*' is any public one.
+const SERVICES = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', '*.push.apple.com', '*.notify.windows.com'];
+const known = (host) => [...SERVICES, ...(process.env.PUSH_SERVICES || '').toLowerCase().split(/[\s,]+/).filter(Boolean)]
+  .some((name) => name === '*' || name === host || (name.startsWith('*.') && host.endsWith(name.slice(1))));
+
 /**
  * The address as it may be called, or null. Names only, in plain letters: the
  * push library reads addresses with an older parser, which takes
@@ -40,7 +46,7 @@ export function pushUrl(endpoint) {
   let url;
   try { url = new URL(endpoint); } catch { return null; }
   const plain = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(url.hostname) && !net.isIP(url.hostname);
-  return url.protocol === 'https:' && !url.port && !url.username && !url.password && plain ? url.href : null;
+  return url.protocol === 'https:' && !url.port && !url.username && !url.password && plain && known(url.hostname) ? url.href : null;
 }
 
 const ownHost = () => { try { return new URL(process.env.APP_URL).hostname; } catch { return null; } };
