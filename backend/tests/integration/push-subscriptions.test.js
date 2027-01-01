@@ -59,7 +59,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('DELETE FROM push_subscriptions');
+  // Other suites use this table at the same time.
+  await pool.query('DELETE FROM push_subscriptions WHERE user_pubkey = ANY($1)', [[USER_A, USER_B]]);
 });
 
 describe('GET /api/push/vapid-key', () => {

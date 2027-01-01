@@ -178,7 +178,7 @@ describe('signing out of Tasks on all devices', () => {
     const extension = await signIn(), signer = await signIn(COOKIE);
     const renewed = (await renew(extension)).body.access_token;
     const old = jwt.sign({ pubkey: pk, n: 2 }, process.env.JWT_SECRET, { expiresIn: '1h' });
-    const somebody = jwt.sign({ pubkey: 'f'.repeat(64) }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const somebody = jwt.sign({ pubkey: 'ef'.repeat(32) }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const push = (token, n) => call('post', '/push/subscribe', token).send({ endpoint: 'https://renewal.push.example/' + n, keys: { p256dh: 'k', auth: 'a' } });
     expect((await push(signer, 1)).status).toBe(201);
     expect((await push(somebody, 2)).status).toBe(201);
