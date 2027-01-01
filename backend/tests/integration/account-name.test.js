@@ -12,7 +12,7 @@ import jwt from 'jsonwebtoken';
 import './setup.js';
 
 import { initializeDatabase, createPool } from '../../database/init.js';
-import { app, setPool } from '../../server.js';
+import { app, figures, setPool } from '../../server.js';
 
 const ANNA = 'd1'.repeat(32), BEN = 'd2'.repeat(32);
 const call = (method, path, { as, page, browser } = {}) => {
@@ -23,7 +23,7 @@ const call = (method, path, { as, page, browser } = {}) => {
   return req;
 };
 const unnamed = async (from) => {
-  const text = (await supertest(app).get('/metrics')).text;
+  const text = (await supertest(figures).get('/metrics')).text;
   return Number(text.match(new RegExp(`tasks_requests_without_account_total\\{[^}]*from="${from}"[^}]*\\} (\\d+)`))?.[1] || 0);
 };
 let pool;

@@ -8,7 +8,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import './setup.js';
 
 import { initializeDatabase, createPool } from '../../database/init.js';
-import { app, setPool } from '../../server.js';
+import { app, figures, setPool } from '../../server.js';
 
 const SITE = 'https://tasks.example', HERE = SITE + '/api/auth/verify';
 const sk = generateSecretKey(), pk = getPublicKey(sk);
@@ -32,7 +32,7 @@ const signIn = (issued, tags) => supertest(app).post('/api/auth/verify').send({ 
   kind: 27235, created_at: Math.floor(Date.now() / 1000), tags,
   content: JSON.stringify({ challenge: issued.challenge, nonce: issued.nonce }),
 }, sk) });
-const counted = async () => Number((await supertest(app).get('/metrics')).text
+const counted = async () => Number((await supertest(figures).get('/metrics')).text
   .match(/tasks_sign_ins_without_address_total\{[^}]*\} (\d+)/)?.[1] || 0);
 
 test('for this address: signed in, and not counted', async () => {

@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
+import http from 'node:http';
 import promClient from 'prom-client';
 import webpush from 'web-push';
 
@@ -90,6 +91,10 @@ if (pushConfigured) {
 }
 
 const app = express();
+// '/METRICS' and '/metrics/' are not '/metrics': a rule in front of us that names
+// a path must mean the same path here. Before the first app.use, or it is ignored.
+app.enable('case sensitive routing');
+app.enable('strict routing');
 const port = process.env.PORT || 3000;
 
 // Global database pool
@@ -140,21 +145,18 @@ register.registerMetric(dbQueryDuration);
 
 // Middleware to track metrics
 const metricsMiddleware = (req, res, next) => {
-  // Skip metrics endpoint itself
-  if (req.path === '/metrics') {
-    return next();
-  }
-
   activeConnections.inc();
   const start = process.hrtime.bigint();
 
-  res.on('finish', () => {
+  res.on('close', () => { // 'finish' does not come when the other side hangs up
     activeConnections.dec();
     const duration = Number(process.hrtime.bigint() - start) / 1e9;
-    const route = req.route?.path || req.path;
+    // Never the real path: it can hold a calendar address, and anybody can invent
+    // paths, each of which would be kept here until the next start.
+    const route = req.route?.path || '(no route)';
     const labels = {
       method: req.method,
-      route: route,
+      route,
       status_code: res.statusCode
     };
     httpRequestDuration.observe(labels, duration);
@@ -272,6 +274,10 @@ async function startServer() {
     
     log.info('✅ Database connection established');
     
+    // The app runs without its figures, for example when the port is taken.
+    figures.on('error', (error) => log.error('No figures:', error));
+    figures.listen(process.env.METRICS_PORT || 9464);
+
     // Start the server
     app.listen(port, () => {
       log.info(`🎉 Task Manager API running on port ${port}`);
@@ -285,13 +291,15 @@ async function startServer() {
   }
 }
 
-// Prometheus metrics endpoint
-app.get('/metrics', async (req, res) => {
+// The figures for the monitoring, on a port of their own that no public name leads to.
+const figures = http.createServer(async (req, res) => {
+  if (req.method !== 'GET' || req.url !== '/metrics') return res.writeHead(404).end();
   try {
-    res.set('Content-Type', register.contentType);
-    res.end(await register.metrics());
+    const text = await register.metrics();
+    res.writeHead(200, { 'Content-Type': register.contentType }).end(text);
   } catch (error) {
-    res.status(500).end(error.message);
+    log.error('Error writing the figures:', error);
+    res.writeHead(500).end();
   }
 });
 
@@ -3266,7 +3274,7 @@ process.on('SIGINT', async () => {
 // Allow tests to inject a pool without calling startServer().
 function setPool(p) { pool = p; }
 
-export { app, startServer, setPool };
+export { app, figures, startServer, setPool };
 
 // Start the server when this file is executed directly (not imported by tests).
 const isMain = import.meta.url === `file://${process.argv[1]}`;

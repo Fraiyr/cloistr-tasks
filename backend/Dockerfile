@@ -20,5 +20,7 @@ RUN addgroup -g 1001 -S nodejs && \
 USER nodejs
 
 EXPOSE 3000
+# The figures for the monitoring. Never behind a public name.
+EXPOSE 9464
 
 CMD ["node", "server.js"]
