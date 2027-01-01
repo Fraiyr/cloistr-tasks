@@ -4,7 +4,10 @@
 const LEVELS = { error: 0, warn: 1, info: 2, debug: 3 };
 
 export function mask(text) {
-  return String(text)
+  let short = String(text);
+  // The patterns are slow on a long text. Cut, a quote may have lost its end.
+  if (short.length > 2000) short = short.slice(0, 2000).replace(/["'`][^]*/, '[...]');
+  return short
     .replace(/"[^]*"|'[^]*'|`[^]*`/g, '[...]') // from the first quote to the last
     .replace(/"[^]*/, '[...]')
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]')

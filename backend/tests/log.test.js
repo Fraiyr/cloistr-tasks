@@ -12,6 +12,14 @@ test.each([
   ['an "unclosed Secret', /Secret/],
 ])('%s is masked', (text, never) => expect(mask(text)).not.toMatch(never));
 
+test('a very long text is masked at once, also when its closing quote is cut off', () => {
+  const start = Date.now();
+  expect(mask(`bad value 'Secret ${'a.'.repeat(40_000)}'`)).toBe('bad value [...]');
+  expect(mask('a'.repeat(80_000)).length).toBeLessThan(20);
+  expect(Date.now() - start).toBeLessThan(500);
+  expect(mask('')).toBe('');
+});
+
 test('an error is named by kind, code and place, without what it carries', () => {
   const error = Object.assign(new SyntaxError('bad'), { body: '{"title":"Secret plan"', code: '23505', table: 'labels', detail: 'Key (name)=(Secret) already exists.' });
   expect(what(error)).toMatch(/^SyntaxError 23505 bad table=labels at log\.test\.js:\d+$/);
