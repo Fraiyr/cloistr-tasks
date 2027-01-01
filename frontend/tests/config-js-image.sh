@@ -22,6 +22,9 @@ fail=0
 # 1. Bare: whatever the image itself carries, nothing added.
 start_nginx || exit 1
 sh "$here/config-js.sh" bare http://127.0.0.1:8080 || fail=1
+for path in /api/lists /api/ical/x.ics /api/user/import; do
+  wget -qO- "http://127.0.0.1:8080$path" 2>&1 | grep -q ' 503 ' || { echo "FAIL $path: an image nobody configured has a backend"; fail=1; }
+done
 kill "$pid"; wait "$pid" 2>/dev/null
 
 # 2. Configured: the deployment sets every value.

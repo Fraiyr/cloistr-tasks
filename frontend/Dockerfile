@@ -47,7 +47,10 @@ ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 # Mandatory. envsubst would otherwise blank out nginx's OWN runtime variables
 # ($host, $remote_addr, $scheme, ...) because they look like shell variables.
 ENV NGINX_ENVSUBST_FILTER="NGINX_LOCAL_RESOLVERS|TASKS_BACKEND_HOST|^CLOISTR_"
-ENV TASKS_BACKEND_HOST="cloistr-tasks-backend.cloistr.svc.cluster.local"
+# Empty on purpose, like the values below: the deployment names its backend. With
+# the production one as default, a staging page or a CI job that set nothing
+# talked to production. Without it /api/ answers 503.
+ENV TASKS_BACKEND_HOST=""
 
 # Runtime service config served at /config.js (see default.conf.template).
 # Deliberately EMPTY. The deployment supplies every value (cloistr-config, both
