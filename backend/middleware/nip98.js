@@ -54,6 +54,20 @@ const tag = (event, name) => {
 };
 
 /**
+ * Is a sign-in event for this request? 'right', 'missing' (it does not fully
+ * say) or 'wrong'. Without APP_URL the server does not know its own address, and
+ * the Host header is the sender's word, so nothing can be called wrong then.
+ */
+export function checkAddress(event, req) {
+  const u = tag(event, 'u'), method = tag(event, 'method');
+  if (process.env.APP_URL) {
+    if (u !== undefined && u !== expectedRequestUrl(req)) return 'wrong';
+    if (method !== undefined && String(method).toUpperCase() !== req.method) return 'wrong';
+  }
+  return u === undefined || method === undefined ? 'missing' : 'right';
+}
+
+/**
  * Check everything except replay. Returns the signer's pubkey, or a string
  * reason prefixed with "!" (kept out of responses; logged only).
  */

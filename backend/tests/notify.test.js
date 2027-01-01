@@ -87,7 +87,7 @@ describe('notifyBoardContributors — configured', () => {
       if (sql.includes('task_list_shares')) {
         return { rows: [{ pubkey: 'actor' }, { pubkey: 'bob' }, { pubkey: 'carol' }] };
       }
-      if (sql.includes('SELECT id, endpoint, p256dh, auth FROM push_subscriptions')) {
+      if (sql.includes('FROM push_subscriptions p')) {
         // Actor must not be in the recipient list passed to this query.
         expect(params[0]).toEqual(expect.arrayContaining(['bob', 'carol']));
         expect(params[0]).not.toContain('actor');
@@ -132,7 +132,7 @@ describe('notifyBoardContributors — configured', () => {
     expect(JSON.parse(payload)).toEqual({
       title: 'New card',
       body: 'Something happened',
-      url: '/boards/7',
+      url: '/list/7',
     });
   });
 
@@ -159,7 +159,7 @@ describe('notifyBoardContributors — configured', () => {
     const deleteCalls = [];
     const pool = makePool(async (sql, params) => {
       if (sql.includes('task_list_shares')) return { rows: [{ pubkey: 'bob' }] };
-      if (sql.includes('SELECT id, endpoint')) {
+      if (sql.includes('FROM push_subscriptions p')) {
         return { rows: [{ id: 99, endpoint: 'https://push.example/dead', p256dh: 'p', auth: 'a' }] };
       }
       if (sql.includes('DELETE FROM push_subscriptions')) {
@@ -180,7 +180,7 @@ describe('notifyBoardContributors — configured', () => {
     const deleteCalls = [];
     const pool = makePool(async (sql, params) => {
       if (sql.includes('task_list_shares')) return { rows: [{ pubkey: 'bob' }] };
-      if (sql.includes('SELECT id, endpoint')) {
+      if (sql.includes('FROM push_subscriptions p')) {
         return { rows: [{ id: 5, endpoint: 'https://push.example/dead', p256dh: 'p', auth: 'a' }] };
       }
       if (sql.includes('DELETE FROM push_subscriptions')) {
@@ -198,7 +198,7 @@ describe('notifyBoardContributors — configured', () => {
   test('does NOT delete the subscription on a transient error (e.g. 500)', async () => {
     const pool = makePool(async (sql) => {
       if (sql.includes('task_list_shares')) return { rows: [{ pubkey: 'bob' }] };
-      if (sql.includes('SELECT id, endpoint')) {
+      if (sql.includes('FROM push_subscriptions p')) {
         return { rows: [{ id: 5, endpoint: 'https://push.example/flaky', p256dh: 'p', auth: 'a' }] };
       }
       return { rows: [] };
@@ -214,7 +214,7 @@ describe('notifyBoardContributors — configured', () => {
   test('one failing subscription does not stop delivery to the others', async () => {
     const pool = makePool(async (sql) => {
       if (sql.includes('task_list_shares')) return { rows: [{ pubkey: 'bob' }, { pubkey: 'carol' }] };
-      if (sql.includes('SELECT id, endpoint')) {
+      if (sql.includes('FROM push_subscriptions p')) {
         return {
           rows: [
             { id: 1, endpoint: 'https://push.example/ep1', p256dh: 'p1', auth: 'a1' },

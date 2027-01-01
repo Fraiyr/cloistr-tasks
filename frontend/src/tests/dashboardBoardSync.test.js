@@ -42,7 +42,7 @@ const auth = vi.hoisted(() => {
 vi.mock('../components/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@cloistr/ui/components', () => ({ Header: () => null, Footer: () => null }));
 vi.mock('../lib/serviceConfig', () => ({ serviceConfig: { signerUrl: 'https://signer.test' } }));
-vi.mock('../lib/push', () => ({ registerServiceWorkerIfGranted: async () => {} }));
+vi.mock('../lib/push', () => ({ claimPush: async () => {}, pushWasStoppedFor: () => false, registerServiceWorkerIfGranted: async () => {} }));
 vi.mock('../components/ContributorsPanel', () => ({ default: () => null }));
 
 import AuthenticatedApp from '../components/AuthenticatedApp';

@@ -41,21 +41,11 @@ self.addEventListener('notificationclick', (event) => {
   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      // Focus an existing tab if one is already open, navigating it to the
-      // notification's target instead of always opening a new tab.
-      for (const client of clientList) {
-        if ('focus' in client) {
-          if ('navigate' in client) {
-            client.navigate(targetUrl).catch(() => {});
-          }
-          return client.focus();
-        }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-      return undefined;
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((tabs) => {
+      // Go to a tab that already shows it, else open a new one. Never load it over
+      // another tab: somebody may be typing there.
+      const shown = tabs.find((tab) => new URL(tab.url).pathname === targetUrl);
+      return shown ? shown.focus() : self.clients.openWindow(targetUrl);
     }),
   );
 });

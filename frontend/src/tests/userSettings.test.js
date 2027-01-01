@@ -7,7 +7,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { vi } from 'vitest';
 
-const server = vi.hoisted(() => ({ profile: {}, puts: [] }));
+const server = vi.hoisted(() => ({ profile: {}, puts: [], everywhere: 204, asked: [], out: 0 }));
 
 const auth = vi.hoisted(() => {
   const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
@@ -17,16 +17,17 @@ const auth = vi.hoisted(() => {
       server.puts.push(JSON.parse(options.body));
       return reply(200, {});
     }
+    if (url === '/auth/logout-everywhere') { server.asked.push(options.method); return reply(server.everywhere, {}); }
     if (url === '/user/ical-token') return reply(200, { ical_token: null });
     return reply(200, []);
   };
-  return { user: { id: 'u', pubkey: 'a'.repeat(64) }, logout: () => {}, formatPubkey: (p) => p, apiCall };
+  return { user: { id: 'u', pubkey: 'a'.repeat(64) }, logout: () => { server.out++; }, formatPubkey: (p) => p, apiCall };
 });
 
 vi.mock('../components/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@cloistr/ui/components', () => ({ Header: () => null, Footer: () => null }));
 vi.mock('../lib/serviceConfig', () => ({ serviceConfig: { signerUrl: 'https://signer.test' } }));
-vi.mock('../lib/push', () => ({
+vi.mock('../lib/push', () => ({ claimPush: async () => {}, pushWasStoppedFor: () => false,
   registerServiceWorkerIfGranted: async () => {},
   isPushSupported: () => false,
   getPermissionState: () => 'default',
@@ -39,6 +40,9 @@ import AddListModal from '../components/AddListModal';
 
 beforeEach(() => {
   server.puts = [];
+  server.asked = [];
+  server.out = 0;
+  server.everywhere = 204;
   server.profile = { preview_task_count: 7, reset_timezone: 'America/New_York' };
   window.matchMedia = () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} });
   window.alert = vi.fn();
@@ -119,5 +123,35 @@ describe('theme', () => {
     server.profile.theme = 'light';
     expect((await openThemed()).value).toBe('dark');
     expect(looks()).toEqual(['dark', false]);
+  });
+});
+
+describe('sign out of Tasks on all devices', () => {
+  const press = async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of Tasks on all devices' }));
+  };
+
+  test('asks first, and does nothing on Cancel', async () => {
+    window.confirm = vi.fn(() => false);
+    await press();
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(server.asked).toEqual([]);
+    expect(server.out).toBe(0);
+  });
+
+  test('ends them all, then signs out here', async () => {
+    window.confirm = () => true;
+    await press();
+    await waitFor(() => expect(server.out).toBe(1));
+    expect(server.asked).toEqual(['POST']);
+  });
+
+  test('says so when it did not work, and stays signed in', async () => {
+    window.confirm = () => true;
+    server.everywhere = 503;
+    await press();
+    expect(await screen.findByText(/did not work/)).toBeTruthy();
+    expect(server.out).toBe(0);
   });
 });

@@ -28,7 +28,7 @@ vi.mock('@cloistr/ui/components', () => ({
   LoginModal: ({ isOpen, onClose }) => (isOpen ? <div role="dialog"><button onClick={onClose}>x</button></div> : null),
 }));
 vi.mock('../lib/serviceConfig', () => ({ serviceConfig: { signerUrl: 'https://signer.test' } }));
-vi.mock('../lib/push', () => ({ registerServiceWorkerIfGranted: async () => {} }));
+vi.mock('../lib/push', () => ({ claimPush: async () => {}, pushWasStoppedFor: () => false, registerServiceWorkerIfGranted: async () => {} }));
 vi.mock('../components/ContributorsPanel', () => ({ default: () => null }));
 
 import AuthenticatedApp from '../components/AuthenticatedApp';

@@ -170,6 +170,17 @@ describe('renewing the Tasks token', () => {
   });
 });
 
+test('signing out ends the token on the server, and works without an answer', async () => {
+  saveToken();
+  show();
+  await screen.findByText('signed in');
+  answers['/auth/logout'] = () => { throw new TypeError('Failed to fetch'); };
+  fetch.mockClear();
+  fireEvent.click(screen.getByText('Sign out'));
+  await screen.findByText('signed out');
+  expect(fetch.mock.calls.map(([url, o]) => [String(url).replace(/^.*\/api/, ''), o.method, o.keepalive])).toEqual([['/auth/logout', 'POST', true]]);
+});
+
 describe('someone signed out in another Cloistr app', () => {
   // What that app leaves behind: the time, in a cookie on the parent domain.
   const signOutElsewhere = (at) => { document.cookie = `cloistr_signed_out_at=${at}; domain=.cloistr.xyz; path=/; secure`; };
@@ -202,12 +213,12 @@ describe('someone signed out in another Cloistr app', () => {
     saveToken(later(), Date.now() - 60_000);
     show();
     await screen.findByText('signed in');
-    const before = fetch.mock.calls.length;
+    fetch.mockClear();
     signOutElsewhere(Date.now() - 1000);
     fireEvent.focus(window);
     await screen.findByText('signed out');
     expect(localStorage.getItem('access_token')).toBeNull();
-    expect(fetch.mock.calls.length).toBe(before);
+    expect(fetch.mock.calls.map(([url, o]) => [String(url).replace(/^.*\/api/, ''), o.headers.Authorization])).toEqual([['/auth/logout', 'Bearer tok']]);
   });
 
   test('before the last sign-in here: it stays signed in', async () => {

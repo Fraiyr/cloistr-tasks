@@ -3,24 +3,25 @@ FROM node:22.23.3-alpine AS build
 
 WORKDIR /app
 
-# Install dependencies first (better caching)
-COPY package*.json ./
-RUN npm ci --legacy-peer-deps
-
 # Copy source and build
 COPY . .
 
 # Build identity for /version.json (@cloistr/vite-config buildVersionPlugin).
 # The shared kaniko template passes the three CI_* values as build-args.
 # CI=true makes the build refuse to finish without a commit instead of writing
-# "unknown". Declared after the install, because CI=true also changes how npm
-# installs. A local docker build without them fails on purpose: pass
+# "unknown". CI=true also changes how npm installs, so the install below
+# runs without it. A local docker build without them fails on purpose: pass
 # --build-arg CI= to build anyway.
 ARG CI=true
 ARG CI_COMMIT_SHA
 ARG CI_COMMIT_REF_NAME
 ARG CI_PIPELINE_ID
-RUN npm run build
+# One RUN on purpose: the CI builder (kaniko) stores a copy of what every RUN
+# leaves behind, also in stages that are thrown away. So install, build and delete
+# the packages in the same RUN.
+RUN env -u CI npm ci --legacy-peer-deps && \
+    npm run build && \
+    rm -rf ~/.npm node_modules
 
 # Production stage - use unprivileged nginx for OpenShift compatibility
 FROM nginxinc/nginx-unprivileged:alpine

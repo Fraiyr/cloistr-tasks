@@ -11,8 +11,10 @@ import webpush from 'web-push';
 import { initializeDatabase, createPool, createAppPool } from './database/init.js';
 import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
 import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
-import { authenticateToken, optionalAuth, issueJWT } from './middleware/auth.js';
-import { authenticateTokenOrNip98 } from './middleware/nip98.js';
+import { authenticateToken, optionalAuth, issueJWT, requestsWithoutAccount, renewal, asksSigner, setSessionEnded, MAX_SESSION_SECONDS } from './middleware/auth.js';
+import { signerSession } from './lib/signerSession.js';
+import { loggedUrl } from './lib/accessLog.js';
+import { authenticateTokenOrNip98, checkAddress } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
 import { notifyBoardContributors } from './lib/notify.js';
 import { buildExport } from './lib/dataExport.js';
@@ -112,6 +114,14 @@ const httpRequestsTotal = new promClient.Counter({
   labelNames: ['method', 'route', 'status_code']
 });
 register.registerMetric(httpRequestsTotal);
+register.registerMetric(requestsWithoutAccount);
+
+const signInsWithoutAddress = new promClient.Counter({
+  name: 'tasks_sign_ins_without_address_total',
+  help: 'Sign-in events without the NIP-98 tags u and method',
+  labelNames: ['from'],
+  registers: [register],
+});
 
 const activeConnections = new promClient.Gauge({
   name: 'http_active_connections',
@@ -156,6 +166,7 @@ const metricsMiddleware = (req, res, next) => {
 // Middleware
 app.use(helmet());
 app.use(cors());
+morgan.token('url', (req) => loggedUrl(req.originalUrl || req.url));
 app.use(morgan('combined'));
 // A backup can be far bigger than any other request. Only a signed-in person
 // gets the larger limit; the general parser below then skips the parsed body.
@@ -165,6 +176,9 @@ app.use(morgan('combined'));
 // the work.
 let importingFor = null;
 function takeImportSlot(req, res, next) {
+  // Hung up while the sign-in was checked: 'close' has been and gone, so nothing
+  // would give the slot back.
+  if (res.destroyed || req.destroyed) return undefined;
   if (importingFor) {
     return res.status(429).json({ error: importingFor === req.user.id
       ? 'Your last import is still running. Try again in a minute.'
@@ -385,6 +399,13 @@ app.post('/api/auth/verify', async (req, res) => {
       return res.status(401).json({ error: 'Invalid signature' });
     }
 
+    // NIP-98: the event says which address and method it is for.
+    const forAddress = checkAddress(signedEvent, req);
+    if (forAddress === 'wrong') {
+      return res.status(401).json({ error: 'This sign-in is for another address' });
+    }
+    if (forAddress === 'missing') signInsWithoutAddress.inc({ from: req.get('sec-fetch-mode') ? 'page' : 'other' });
+
     // Parse challenge from event content
     let challengeData;
     try {
@@ -427,8 +448,10 @@ app.post('/api/auth/verify', async (req, res) => {
       return res.status(500).json({ error: 'Failed to sync user data' });
     }
 
-    // Issue JWT
-    const { token, expiresAt, expiresIn } = issueJWT(signedEvent.pubkey);
+    // Issue JWT. A sign-in through our signer ends with the signer's session.
+    const live = await signerSession(req, signedEvent.pubkey);
+    const signer = { live: true, unknown: 'unsettled' }[live];
+    const { token, expiresAt, expiresIn } = issueJWT(signedEvent.pubkey, signer ? { signer } : {});
 
     console.log('Nostr auth successful for pubkey:', signedEvent.pubkey.substring(0, 8) + '...');
 
@@ -457,11 +480,21 @@ app.post('/api/auth/verify', async (req, res) => {
 // Token refresh endpoint (re-issue JWT)
 app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
   try {
-    // User is already authenticated via middleware
+    const live = asksSigner(req.session) ? await signerSession(req, req.user.pubkey) : null;
+    const next = renewal(req.session, live);
+    if (next.refused) {
+      // The signer has ended it: so do we, its notifications included.
+      if (req.session.signer) await endSession(req.session.id);
+      return res.status(401).json({ error: 'Please sign in again', action: 'login_required' });
+    }
+    if (next.later) {
+      return res.status(503).json({ error: 'The sign-in could not be checked, please try again' });
+    }
     const { token, expiresAt, expiresIn } = issueJWT(req.user.pubkey, {
       username: req.user.username,
-      email: req.user.email
-    });
+      email: req.user.email,
+      ...next.claims
+    }, next.seconds);
 
     res.json({
       access_token: token,
@@ -476,6 +509,50 @@ app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
       error: 'Internal server error during token refresh',
       details: error.message
     });
+  }
+});
+
+setSessionEnded(async ({ id, pubkey, began }) => (await pool.query(
+  `SELECT 1 FROM ended_sessions WHERE session_id = $1
+   UNION ALL
+   SELECT 1 FROM sign_in_cutoffs WHERE pubkey = $2 AND not_before >= to_timestamp($3)`,
+  [id, pubkey, began],
+)).rowCount > 0);
+
+async function endSession(id) {
+  await pool.query('DELETE FROM ended_sessions WHERE until < NOW()');
+  await pool.query(
+    `INSERT INTO ended_sessions (session_id, until) VALUES ($1, NOW() + make_interval(secs => $2))
+     ON CONFLICT (session_id) DO NOTHING`,
+    [id, MAX_SESSION_SECONDS + 24 * 3600],
+  );
+}
+
+// Sign out: this token and every one renewed from the same sign-in stop working.
+app.post('/api/auth/logout', authenticateToken, async (req, res) => {
+  try {
+    await endSession(req.session.id);
+    res.status(204).end();
+  } catch (error) {
+    console.error('Sign-out error:', error);
+    res.status(500).json({ error: 'Failed to sign out' });
+  }
+});
+
+// Sign out of Tasks on all devices: also sign-ins that nothing else ties down,
+// such as an extension's in another browser. The person's next sign-in works.
+app.post('/api/auth/logout-everywhere', authenticateToken, async (req, res) => {
+  try {
+    await pool.query(
+      `INSERT INTO sign_in_cutoffs (pubkey, not_before) VALUES ($1, NOW())
+       ON CONFLICT (pubkey) DO UPDATE SET not_before = GREATEST(sign_in_cutoffs.not_before, EXCLUDED.not_before)`,
+      [req.user.pubkey],
+    );
+    await pool.query('DELETE FROM push_subscriptions WHERE user_pubkey = $1', [req.user.pubkey]);
+    res.status(204).end();
+  } catch (error) {
+    console.error('Sign-out on all devices failed:', error);
+    res.status(500).json({ error: 'Failed to sign out' });
   }
 });
 
@@ -608,13 +685,15 @@ app.post('/api/push/subscribe', authenticateToken, async (req, res) => {
     }
 
     await pool.query(`
-      INSERT INTO push_subscriptions (user_pubkey, endpoint, p256dh, auth)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO push_subscriptions (user_pubkey, endpoint, p256dh, auth, session_id, signed_in_at)
+      VALUES ($1, $2, $3, $4, $5, to_timestamp($6))
       ON CONFLICT (endpoint) DO UPDATE SET
         user_pubkey = EXCLUDED.user_pubkey,
         p256dh = EXCLUDED.p256dh,
-        auth = EXCLUDED.auth
-    `, [req.user.id, endpoint, keys.p256dh, keys.auth]);
+        auth = EXCLUDED.auth,
+        session_id = EXCLUDED.session_id,
+        signed_in_at = EXCLUDED.signed_in_at
+    `, [req.user.id, endpoint, keys.p256dh, keys.auth, req.session.id, req.session.began]);
 
     res.status(201).json({ success: true });
   } catch (error) {
