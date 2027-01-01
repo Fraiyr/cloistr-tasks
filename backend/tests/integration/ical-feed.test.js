@@ -11,6 +11,7 @@
  *   - GET  /api/ical/:token.ics returns 404 after revocation
  */
 
+import { readFileSync } from 'node:fs';
 import { jest } from '@jest/globals';
 import supertest from 'supertest';
 import jwt from 'jsonwebtoken';
@@ -95,7 +96,38 @@ describe('iCal token management', () => {
   test('GET /api/ical/:token.ics returns 404 after revocation', async () => {
     await request
       .get(`/api/ical/${token}.ics`)
-      .expect(404);
+      .expect(404)
+      .expect('');
+  });
+});
+
+describe('migration 035 ends the addresses in force, once', () => {
+  const sql = readFileSync(new URL('../../database/migrations/035_end_calendar_addresses.sql', import.meta.url), 'utf8');
+  const OTHER = 'd'.repeat(64); // never had an address
+  const mine = async (who = OWNER_PUBKEY) => (await request.get('/api/user/ical-token').set('Authorization', authHeader(who)).expect(200)).body;
+  const make = async () => (await request.post('/api/user/ical-token').set('Authorization', authHeader(OWNER_PUBKEY)).expect(200)).body.ical_token;
+
+  test('the old one is dead, its owner is told until a new one is made, a second run spares the new one', async () => {
+    await pool.query(`INSERT INTO users (id, pubkey, last_login) VALUES ($1, $1, NOW()) ON CONFLICT (id) DO NOTHING`, [OTHER]);
+    await pool.query(`INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [OTHER]);
+    const old = await make();
+    await request.get(`/api/ical/${old}.ics`).expect(200);
+
+    await pool.query('ALTER TABLE user_settings DROP COLUMN ical_ended_at'); // as before the release
+    await pool.query(sql);
+
+    await request.get(`/api/ical/${old}.ics`).expect(404).expect('');
+    expect(await mine()).toEqual({ ical_token: null, ended: true });
+    expect(await mine(OTHER)).toEqual({ ical_token: null, ended: false });
+
+    const fresh = await make();
+    expect(await mine()).toEqual({ ical_token: fresh, ended: false });
+    await pool.query(sql);
+    await request.get(`/api/ical/${fresh}.ics`).expect(200);
+
+    // Revoking it yourself is not us ending it.
+    await request.delete('/api/user/ical-token').set('Authorization', authHeader(OWNER_PUBKEY)).expect(204);
+    expect(await mine()).toEqual({ ical_token: null, ended: false });
   });
 });
 

@@ -7,7 +7,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { vi } from 'vitest';
 
-const server = vi.hoisted(() => ({ profile: {}, puts: [], everywhere: 204, asked: [], out: 0 }));
+const server = vi.hoisted(() => ({ calendar: {}, profile: {}, puts: [], everywhere: 204, asked: [], out: 0 }));
 
 const auth = vi.hoisted(() => {
   const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
@@ -18,7 +18,10 @@ const auth = vi.hoisted(() => {
       return reply(200, {});
     }
     if (url === '/auth/logout-everywhere') { server.asked.push(options.method); return reply(server.everywhere, {}); }
-    if (url === '/user/ical-token') return reply(200, { ical_token: null });
+    if (url === '/user/ical-token') {
+      if (options.method === 'POST') server.calendar = { ical_token: 'f'.repeat(64), ended: false };
+      return reply(200, server.calendar);
+    }
     return reply(200, []);
   };
   return { user: { id: 'u', pubkey: 'a'.repeat(64) }, logout: () => { server.out++; }, formatPubkey: (p) => p, apiCall };
@@ -39,6 +42,8 @@ import AuthenticatedApp from '../components/AuthenticatedApp';
 import AddListModal from '../components/AddListModal';
 
 beforeEach(() => {
+  localStorage.clear();
+  server.calendar = { ical_token: null, ended: false };
   server.puts = [];
   server.asked = [];
   server.out = 0;
@@ -154,4 +159,47 @@ describe('sign out of Tasks on all devices', () => {
     expect(await screen.findByText(/did not work/)).toBeTruthy();
     expect(server.out).toBe(0);
   });
+});
+
+const ENDED_BAR = /We have ended your calendar address for safety\. Press Generate in Settings/;
+const ENDED_HERE = /We have ended your calendar address for safety\. Press Generate for a new one/;
+
+test('an ended calendar address: told on the page, then in Settings, until a new one is made', async () => {
+  server.calendar = { ical_token: null, ended: true };
+  render(<AuthenticatedApp />);
+  await screen.findByText(ENDED_BAR);
+  fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+  await screen.findByText(ENDED_HERE);
+  expect(screen.queryByText(ENDED_BAR)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Generate Feed URL' }));
+  await screen.findByRole('button', { name: 'Make a new address' });
+  expect(screen.queryByText(ENDED_HERE)).toBeNull();
+});
+
+test('closing the note is enough to end it on the page; Settings still says it', async () => {
+  server.calendar = { ical_token: null, ended: true };
+  const first = render(<AuthenticatedApp />);
+  await screen.findByText(ENDED_BAR);
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  first.unmount();
+  await open();
+  await screen.findByText(ENDED_HERE);
+  expect(screen.queryByText(ENDED_BAR)).toBeNull();
+});
+
+test('making a new address in Settings ends the note on the page, without closing it first', async () => {
+  server.calendar = { ical_token: null, ended: true };
+  await open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Generate Feed URL' }));
+  await screen.findByRole('button', { name: 'Make a new address' });
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save Settings' })).toBeNull());
+  await new Promise(r => setTimeout(r, 30));
+  expect(screen.queryByText(ENDED_BAR)).toBeNull();
+});
+
+test('nobody else is told', async () => {
+  await open();
+  await new Promise(r => setTimeout(r, 30));
+  expect(screen.queryByText(/We have ended your calendar/)).toBeNull();
 });

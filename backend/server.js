@@ -1826,7 +1826,7 @@ app.post('/api/user/ical-token', authenticateToken, async (req, res) => {
   try {
     const token = crypto.randomBytes(32).toString('hex');
     const result = await pool.query(
-      `UPDATE user_settings SET ical_token = $1 WHERE user_id = $2 RETURNING ical_token`,
+      `UPDATE user_settings SET ical_token = $1, ical_ended_at = NULL WHERE user_id = $2 RETURNING ical_token`,
       [token, req.user.id],
     );
     if (result.rows.length === 0) {
@@ -1843,10 +1843,12 @@ app.post('/api/user/ical-token', authenticateToken, async (req, res) => {
 app.get('/api/user/ical-token', authenticateToken, async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT ical_token FROM user_settings WHERE user_id = $1',
+      'SELECT ical_token, ical_ended_at FROM user_settings WHERE user_id = $1',
       [req.user.id],
     );
-    res.json({ ical_token: result.rows[0]?.ical_token || null });
+    const { ical_token = null, ical_ended_at = null } = result.rows[0] || {};
+    // ended: we ended the last address (migration 035) and no new one was made.
+    res.json({ ical_token, ended: !ical_token && ical_ended_at !== null });
   } catch (error) {
     console.error('Error fetching iCal token:', error);
     res.status(500).json({ error: 'Failed to fetch iCal token' });
@@ -1905,7 +1907,8 @@ app.get('/api/ical/:token.ics', async (req, res) => {
       [token],
     );
     if (userResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Feed not found' });
+      // No content: a calendar app must show an error, not an empty calendar.
+      return res.status(404).end();
     }
     const userId = userResult.rows[0].user_id;
 

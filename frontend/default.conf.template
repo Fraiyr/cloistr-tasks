@@ -38,8 +38,10 @@ server {
     }
 
     # A calendar address is the only key to that calendar: keep it out of the log.
+    # The error log too: a line about a backend that does not answer names it.
     location /api/ical/ {
         access_log off;
+        error_log /dev/null crit;
         set $upstream_backend "${TASKS_BACKEND_HOST}";
         proxy_pass http://$upstream_backend;
         proxy_http_version 1.1;

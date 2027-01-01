@@ -39,6 +39,17 @@ export CLOISTR_RELAY_URL=$EXPECT_RELAY_URL \
        CLOISTR_ENVIRONMENT=$EXPECT_ENVIRONMENT
 start_nginx || exit 1
 sh "$here/config-js.sh" configured http://127.0.0.1:8080 || fail=1
+
+# 3. A calendar address is a key: no log line may hold it, not even the error
+#    about a backend that does not answer (there is none here). The other request
+#    is the control: its error line must be there.
+secret=0123456789abcdef0123456789abcdef
+wget -qO- "http://127.0.0.1:8080/api/ical/$secret.ics" >/dev/null 2>&1
+wget -qO- http://127.0.0.1:8080/api/control >/dev/null 2>&1
+sleep 1
+if grep -q "$secret" /tmp/nginx-start.log; then echo "FAIL a calendar address is in the log"; fail=1
+elif ! grep -q 'error.*api/control' /tmp/nginx-start.log; then echo "FAIL the log check saw no error line at all"; fail=1
+else echo "PASS no calendar address in the log"; fi
 kill "$pid"; wait "$pid" 2>/dev/null
 
 exit "$fail"

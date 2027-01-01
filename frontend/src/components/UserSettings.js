@@ -47,6 +47,7 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
     else setSignOutFailed(true);
   };
   const [icalToken, setIcalToken] = useState(null);
+  const [icalEnded, setIcalEnded] = useState(false);
   const [icalLoading, setIcalLoading] = useState(false);
   const [icalCopied, setIcalCopied] = useState(false);
 
@@ -86,6 +87,7 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
         if (res.ok) {
           const data = await res.json();
           setIcalToken(data.ical_token);
+          setIcalEnded(Boolean(data.ended));
         }
       } catch (e) {
         console.error('Error loading iCal token:', e);
@@ -140,6 +142,7 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
       if (res.ok) {
         const data = await res.json();
         setIcalToken(data.ical_token);
+        setIcalEnded(false);
       } else {
         alert('Failed to generate feed URL');
       }
@@ -535,13 +538,17 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
                   </button>
                 </div>
                 <small style={{ color: 'var(--text-secondary)' }}>
-                  Anyone with this address can see your task titles and due dates. If you made yours before
-                  5 January 2027, please make a new one. The old one then stops working, so give the new one to every calendar
-                  that used it. Revoke ends it without a new one.
+                  Anyone with this address can see your task titles and due dates. If you make a new one, the old one
+                  stops working, so give the new one to every calendar that used it. Revoke ends it without a new one.
                 </small>
               </div>
             ) : (
               <div className="form-group">
+                {icalEnded && (
+                  <p role="status" style={{ marginBottom: '0.75rem' }}>
+                    We have ended your calendar address for safety. Press Generate for a new one and put it into your calendar.
+                  </p>
+                )}
                 <button
                   type="button"
                   className="btn btn-secondary"
