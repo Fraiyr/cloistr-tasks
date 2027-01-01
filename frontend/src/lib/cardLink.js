@@ -62,13 +62,13 @@ export function setOpenList(listId) {
 
 /**
  * Point the address bar at a card while its detail is open, or back at its
- * board (or the app root) when it closes, without adding history entries. Board filter
- * params (q, assignee, ...) in the query string are kept either way.
+ * board (or the app root) when it closes, without adding history entries. The board's filter
+ * (q, assignee, ..., behind the '#') is kept either way.
  */
 export function showCardInAddressBar(cardId) {
   const path = cardId ? cardPath(cardId) : homePath();
   if (window.location.pathname === path) return;
-  window.history.replaceState(window.history.state, '', path + window.location.search);
+  window.history.replaceState(window.history.state, '', path + window.location.search + window.location.hash);
 }
 
 /** Copy text to the clipboard. Resolves true on success, false otherwise. */

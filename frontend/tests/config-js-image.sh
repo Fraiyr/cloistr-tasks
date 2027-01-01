@@ -40,16 +40,18 @@ export CLOISTR_RELAY_URL=$EXPECT_RELAY_URL \
 start_nginx || exit 1
 sh "$here/config-js.sh" configured http://127.0.0.1:8080 || fail=1
 
-# 3. A calendar address is a key: no log line may hold it, not even the error
-#    about a backend that does not answer (there is none here). The other request
-#    is the control: its error line must be there.
-secret=0123456789abcdef0123456789abcdef
-wget -qO- "http://127.0.0.1:8080/api/ical/$secret.ics" >/dev/null 2>&1
-wget -qO- http://127.0.0.1:8080/api/control >/dev/null 2>&1
+# 3. What the log says about requests, also when the backend does not answer
+#    (nothing listens there): route and status, and nothing of the secrets.
+before=$(wc -l </tmp/nginx-start.log)
+ask() { wget -qO- -U zzbrowser --header 'Referer: http://x/list/1?q=zzbefore' --header 'X-Forwarded-For: 203.0.113.9' "http://127.0.0.1:8080$1" >/dev/null 2>&1; }
+ask /api/ical/zzcalendar.ics; ask '/api/zzpath?q=zzquery'; ask '/list/7?q=zzquery'; ask /assets/zzfile.js
 sleep 1
-if grep -q "$secret" /tmp/nginx-start.log; then echo "FAIL a calendar address is in the log"; fail=1
-elif ! grep -q 'error.*api/control' /tmp/nginx-start.log; then echo "FAIL the log check saw no error line at all"; fail=1
-else echo "PASS no calendar address in the log"; fi
+tail -n "+$((before + 1))" /tmp/nginx-start.log >/tmp/requests.log
+if grep -E 'zz|203\.0\.113|127\.0\.0\.1' /tmp/requests.log; then echo "FAIL the log says too much"; fail=1; fi
+for want in 'GET /api/ 502' 'GET (page) ' 'GET /assets/ 404'; do
+  grep -qF "$want" /tmp/requests.log || { echo "FAIL no line: $want"; cat /tmp/requests.log; fail=1; }
+done
+[ "$fail" = 0 ] && echo "PASS the log names routes and nothing else"
 kill "$pid"; wait "$pid" 2>/dev/null
 
 exit "$fail"

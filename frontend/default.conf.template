@@ -12,8 +12,22 @@
 # starts regardless and an unreachable backend degrades to a 502 on /api/
 # instead of preventing the app from serving at all.
 
+# The log says which route and how it went. Never the visitor's address or browser,
+# the real path, the query or the page before.
+map $uri $logged_route {
+    default         "(page)";
+    ~^/assets/      "/assets/";
+    ~^/api/         "/api/";
+}
+log_format route '$time_iso8601 $request_method $logged_route $status $body_bytes_sent ${request_time}s backend=$upstream_status';
+
 server {
     listen 8080;
+
+    access_log /var/log/nginx/access.log route;
+    # An error line always names visitor, path and previous page, and cannot be
+    # told not to. A backend that does not answer shows above as 502 or 504.
+    error_log /var/log/nginx/error.log emerg;
 
     # Populated by the image's 15-local-resolvers.envsh from /etc/resolv.conf.
     # That script is GATED on NGINX_ENTRYPOINT_LOCAL_RESOLVERS being set, which
@@ -37,11 +51,9 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # A calendar address is the only key to that calendar: keep it out of the log.
-    # The error log too: a line about a backend that does not answer names it.
+    # A calendar address is the only key to that calendar: no line at all.
     location /api/ical/ {
         access_log off;
-        error_log /dev/null crit;
         set $upstream_backend "${TASKS_BACKEND_HOST}";
         proxy_pass http://$upstream_backend;
         proxy_http_version 1.1;

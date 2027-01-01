@@ -8,6 +8,7 @@
  */
 
 import webpush from 'web-push';
+import { log } from './log.js';
 
 // web-push holds VAPID config at module scope. Configure lazily on first
 // use rather than at import time, so tests that never set the env vars
@@ -82,7 +83,7 @@ export async function notifyBoardContributors(pool, listId, actorPubkey, title, 
 
     await Promise.all(subs.map((sub) => sendOne(pool, sub, payload)));
   } catch (error) {
-    console.error('notifyBoardContributors error:', error);
+    log.error('notifyBoardContributors error:', error);
   }
 }
 
@@ -116,10 +117,10 @@ async function sendOne(pool, sub, payload) {
     // clean it up so future notifications don't keep retrying it.
     if (error.statusCode === 404 || error.statusCode === 410) {
       await pool.query('DELETE FROM push_subscriptions WHERE id = $1', [sub.id]).catch((delError) => {
-        console.error('Failed to delete stale push subscription:', delError);
+        log.error('Failed to delete stale push subscription:', delError);
       });
     } else {
-      console.error('Push send failed:', error.message || error);
+      log.error('Push send failed:', error.message || error);
     }
   }
 }

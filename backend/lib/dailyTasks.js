@@ -1,3 +1,4 @@
+import { log } from './log.js';
 /**
  * Start today for a user's lists, on demand.
  *
@@ -107,7 +108,7 @@ export async function startTodayQuietly(pool, userId, listId = null) {
   try {
     return await startToday(pool, userId, listId);
   } catch (error) {
-    console.error('Error starting today for lists:', error);
+    log.error('Error starting today for lists:', error);
     return 0;
   }
 }

@@ -1,11 +1,16 @@
-// A calendar address is the only key to that calendar, so it stays out of the log.
-export function loggedUrl(url) {
-  const shown = url.replace(/(\/+ical)\/.*/i, '$1/[hidden]');
-  // Written another way (%69cal): the server reads it the same, so hide it too.
-  if (shown === url && url.includes('%')) {
-    try {
-      if (/\/ical\//i.test(decodeURI(url))) return '/api/[hidden]';
-    } catch { return '/[unreadable]'; }
-  }
-  return shown;
+import { log } from './log.js';
+
+/**
+ * One line per request: method, route ('/api/lists/:listId', never the real path
+ * or the query), status and time. Health checks and metrics only at debug.
+ */
+export function accessLog(req, res, next) {
+  const start = process.hrtime.bigint();
+  res.on('close', () => {
+    const route = req.route?.path || '(no route)';
+    const ms = Number((process.hrtime.bigint() - start) / 1000000n);
+    const level = route === '/health' || route === '/metrics' ? 'debug' : 'info';
+    log[level](`${req.method} ${route} ${res.writableFinished ? res.statusCode : 'cut off'} ${ms}ms`);
+  });
+  next();
 }

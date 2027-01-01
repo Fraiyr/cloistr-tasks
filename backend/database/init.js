@@ -5,6 +5,7 @@ import pg from 'pg';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { log } from '../lib/log.js';
 
 const { Pool } = pg;
 
@@ -14,7 +15,7 @@ const __dirname = path.dirname(__filename);
 
 // Database connection configuration
 const createPool = (dbName = 'postgres') => {
-  return new Pool({
+  const pool = new Pool({
     host: process.env.DB_HOST || 'localhost',
     port: process.env.DB_PORT || 5432,
     database: dbName,
@@ -36,6 +37,10 @@ const createPool = (dbName = 'postgres') => {
     max: 10,
     keepAlive: true,
   });
+  // The pool replaces a connection that is cut while idle. Without a listener
+  // the error ends the whole server.
+  pool.on('error', (error) => log.warn('Idle database connection lost:', error));
+  return pool;
 };
 
 // Check if database exists
@@ -48,7 +53,7 @@ async function databaseExists(dbName) {
     );
     return result.rows.length > 0;
   } catch (error) {
-    console.error('Error checking database existence:', error);
+    log.error('Error checking database existence:', error);
     return false;
   } finally {
     await pool.end();
@@ -60,10 +65,10 @@ async function createDatabase(dbName) {
   const pool = createPool('postgres');
   try {
     await pool.query(`CREATE DATABASE "${dbName}"`);
-    console.log(`✅ Database '${dbName}' created successfully`);
+    log.info(`✅ Database '${dbName}' created successfully`);
   } catch (error) {
     if (error.code === '42P04') { // Database already exists
-      console.log(`ℹ️  Database '${dbName}' already exists`);
+      log.info(`ℹ️  Database '${dbName}' already exists`);
     } else {
       throw error;
     }
@@ -83,7 +88,7 @@ async function tablesExist(pool) {
     `);
     return result.rows.length === 3;
   } catch (error) {
-    console.error('Error checking tables:', error);
+    log.error('Error checking tables:', error);
     return false;
   }
 }
@@ -93,9 +98,9 @@ async function executeSQLFile(pool, filePath) {
   try {
     const sql = fs.readFileSync(filePath, 'utf8');
     await pool.query(sql);
-    console.log(`✅ Executed: ${path.basename(filePath)}`);
+    log.info(`✅ Executed: ${path.basename(filePath)}`);
   } catch (error) {
-    console.error(`❌ Error executing ${filePath}:`, error);
+    log.error(`❌ Error executing ${path.basename(filePath)}:`, error);
     throw error;
   }
 }
@@ -115,7 +120,7 @@ async function runMigrations(pool) {
     const migrationsDir = path.join(__dirname, 'migrations');
 
     if (!fs.existsSync(migrationsDir)) {
-      console.log('ℹ️  No migrations directory found, skipping migrations');
+      log.info('ℹ️  No migrations directory found, skipping migrations');
       return;
     }
 
@@ -131,7 +136,7 @@ async function runMigrations(pool) {
       );
 
       if (result.rows.length === 0) {
-        console.log(`🔄 Running migration: ${file}`);
+        log.info(`🔄 Running migration: ${file}`);
         await executeSQLFile(pool, path.join(migrationsDir, file));
 
         // Record migration as executed
@@ -139,13 +144,13 @@ async function runMigrations(pool) {
           'INSERT INTO migrations (filename) VALUES ($1)',
           [file]
         );
-        console.log(`✅ Migration completed: ${file}`);
+        log.info(`✅ Migration completed: ${file}`);
       } else {
-        console.log(`⏭️  Migration already executed: ${file}`);
+        log.info(`⏭️  Migration already executed: ${file}`);
       }
     }
   } catch (error) {
-    console.error('❌ Error running migrations:', error);
+    log.error('❌ Error running migrations:', error);
     throw error;
   }
 }
@@ -158,11 +163,11 @@ async function insertSampleData(pool) {
     const count = parseInt(result.rows[0].count);
 
     if (count > 0) {
-      console.log('ℹ️  Sample data already exists, skipping');
+      log.info('ℹ️  Sample data already exists, skipping');
       return;
     }
 
-    console.log('🌱 Inserting sample data...');
+    log.info('🌱 Inserting sample data...');
 
     // Insert sample task lists
     const listsResult = await pool.query(`
@@ -204,10 +209,10 @@ async function insertSampleData(pool) {
       ($3, 'Clear desktop/downloads', 'Organize local workspace', 'evening', 5, 5)
     `, [morningId, workId, eveningId]);
 
-    console.log('✅ Sample data inserted successfully');
+    log.info('✅ Sample data inserted successfully');
 
   } catch (error) {
-    console.error('❌ Error inserting sample data:', error);
+    log.error('❌ Error inserting sample data:', error);
     throw error;
   }
 }
@@ -219,17 +224,17 @@ const SETUP_LOCK = 7_263_001;
 async function initializeDatabase() {
   const dbName = process.env.DB_NAME || 'taskmanager';
 
-  console.log('🚀 Starting database initialization...');
-  console.log(`📊 Target database: ${dbName}`);
+  log.info('🚀 Starting database initialization...');
+  log.info(`📊 Target database: ${dbName}`);
 
   try {
     // Step 1: Check if database exists, create if not
     const exists = await databaseExists(dbName);
     if (!exists) {
-      console.log(`📦 Creating database: ${dbName}`);
+      log.info(`📦 Creating database: ${dbName}`);
       await createDatabase(dbName);
     } else {
-      console.log(`✅ Database '${dbName}' already exists`);
+      log.info(`✅ Database '${dbName}' already exists`);
     }
 
     // Step 2: Connect to the target database
@@ -247,15 +252,15 @@ async function initializeDatabase() {
     const hastables = await tablesExist(pool);
 
     if (!hastables) {
-      console.log('📋 Creating initial schema...');
+      log.info('📋 Creating initial schema...');
       // Execute the initial schema
       await executeSQLFile(pool, path.join(__dirname, 'migrations', '001_initial_schema.sql'));
     } else {
-      console.log('✅ Tables already exist');
+      log.info('✅ Tables already exist');
     }
 
     // Step 4: Run any pending migrations
-    console.log('🔄 Checking for migrations...');
+    log.info('🔄 Checking for migrations...');
     await runMigrations(pool);
 
     // Step 5: Insert sample data if needed
@@ -272,16 +277,16 @@ async function initializeDatabase() {
         (SELECT COUNT(*) FROM tasks) as tasks_count
     `);
 
-    console.log('📊 Database setup complete!');
-    console.log(`   • Task lists: ${verification.rows[0].lists_count}`);
-    console.log(`   • Task templates: ${verification.rows[0].templates_count}`);
-    console.log(`   • Daily tasks: ${verification.rows[0].tasks_count}`);
+    log.info('📊 Database setup complete!');
+    log.info(`   • Task lists: ${verification.rows[0].lists_count}`);
+    log.info(`   • Task templates: ${verification.rows[0].templates_count}`);
+    log.info(`   • Daily tasks: ${verification.rows[0].tasks_count}`);
 
     await pool.end();
     return true;
 
   } catch (error) {
-    console.error('❌ Database initialization failed:', error);
+    log.error('❌ Database initialization failed:', error);
     process.exit(1);
   }
 }
@@ -302,11 +307,11 @@ const isMainModule = import.meta.url === `file://${process.argv[1]}`;
 if (isMainModule) {
   initializeDatabase()
     .then(() => {
-      console.log('🎉 Database initialization completed successfully!');
+      log.info('🎉 Database initialization completed successfully!');
       process.exit(0);
     })
     .catch((error) => {
-      console.error('💥 Database initialization failed:', error);
+      log.error('💥 Database initialization failed:', error);
       process.exit(1);
     });
 }

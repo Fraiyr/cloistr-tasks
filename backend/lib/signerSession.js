@@ -1,3 +1,4 @@
+import { log } from './log.js';
 // Does this browser hold a live session at our signer that owns this key? The
 // browser sends the signer's cookie to every Cloistr app.
 //   'live'    yes
@@ -21,7 +22,7 @@ export async function signerSession(req, pubkey) {
     const keys = await res.json();
     return keys.some(k => k.pubkey === pubkey || k.upstream_pubkey === pubkey) ? 'live' : 'none';
   } catch (error) {
-    console.warn('Signer did not answer:', error.name);
+    log.warn('Signer did not answer:', error.name);
     return 'unknown';
   }
 }
