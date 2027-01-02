@@ -265,6 +265,14 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
 
   // ── Card operations ──────────────────────────────────────────────────
 
+  // After a change the board draws the card anew, and the keyboard would start over
+  // at the top of the board. Not if the person has gone elsewhere in the meantime.
+  const focusOnBoard = (selector) => requestAnimationFrame(() => {
+    const at = document.activeElement;
+    if (at === document.body || at === dialog.ref.current) dialog.ref.current?.querySelector(selector)?.focus();
+  });
+  const focusCard = (id) => focusOnBoard(`a[href="${cardPath(id)}"]`);
+
   const handleAddCard = async (columnId) => {
     if (!newCardTitle.trim()) return;
     try {
@@ -275,7 +283,8 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
       if (response.ok) {
         setNewCardTitle('');
         setAddingCardColumnId(null);
-        loadBoard();
+        await loadBoard();
+        focusOnBoard(`[data-add-card="${columnId}"]`);
       }
     } catch (err) {
       console.error('Error creating card:', err);
@@ -526,6 +535,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
           ) : canWrite && (
             <button
               className="board-add-card-btn"
+              data-add-card={column.id}
               onClick={() => { setAddingCardColumnId(column.id); setNewCardTitle(''); }}
             >
               + Add card
@@ -807,8 +817,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
                 label: 'Move to ' + col.name,
                 onClick: async () => {
                   await handleMoveCard(contextCard.id, col.id);
-                  // The keyboard goes along with the card.
-                  requestAnimationFrame(() => document.querySelector(`.board-modal a[href="${cardPath(contextCard.id)}"]`)?.focus());
+                  focusCard(contextCard.id);
                 },
               })),
             ...(canWrite && columns.filter(col => col.id !== contextCard._columnId).length > 0
@@ -856,9 +865,10 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
           user={user}
           onClose={() => setSelectedCard(null)}
           onBoardChanged={loadBoard}
-          onCardUpdated={() => {
+          onCardUpdated={async () => {
             setSelectedCard(null);
-            loadBoard();
+            await loadBoard();
+            focusCard(selectedCard.id);
           }}
         />,
         overBoard()

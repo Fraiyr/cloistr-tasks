@@ -222,11 +222,12 @@ async function mainArea(page, when) {
   const c = await ctx();
   await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
     localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
-  const moves = [];
+  const moves = []; let at12 = 1;
   await c.route('**/api/boards/7**', async (route) => {
     const q = route.request();
-    if (q.method() !== 'GET') { moves.push(q.method() + ' ' + q.url() + ' ' + q.postData()); return route.fulfill({ json: {} }); }
+    if (q.method() !== 'GET') { if (q.url().endsWith('/move')) at12 = JSON.parse(q.postData()).columnId; moves.push(q.method() + ' ' + q.url() + ' ' + q.postData()); return route.fulfill({ json: {} }); }
     const r = await route.fetch(); const body = await r.json();
+    if (body.columns && at12 !== 1) { const from = body.columns[0].cards, [c12] = from.splice(from.findIndex(x => x.id === 12), 1); body.columns.find(x => x.id === at12).cards.push({ ...c12, column_id: at12 }); }
     return route.fulfill({ json: body.columns ? { ...body, access: 'write' } : body });
   });
   const page = await c.newPage();
@@ -236,6 +237,7 @@ async function mainArea(page, when) {
   await link.dragTo(page.locator('.board-column').nth(1));
   await page.waitForTimeout(500);
   check(moves.length === 1 && /cards\/12/.test(moves[0]), 'dragging a card by its title moves it (' + moves + ')');
+  at12 = 1; await page.reload(); await link.waitFor();
   // Shift+F10 or the menu key sends this event; a headless browser does not.
   const atFocus = () => page.evaluate(() => document.activeElement.textContent.trim());
   await link.focus(); await link.dispatchEvent('contextmenu', { clientX: 200, clientY: 300 });
@@ -249,7 +251,14 @@ async function mainArea(page, when) {
   check(moves.length === 2 && moves[1] === moves[0] && await atFocus() === 'Some other card', 'Move to ... with Enter moves the card, and the keyboard is on it');
   await page.keyboard.press('Enter');
   check(await page.getByRole('combobox', { name: 'Move to column' }).isVisible(), 'an open card has its column chooser too');
-  await page.keyboard.press('Escape');
+  await page.getByRole('combobox', { name: 'Move to column' }).selectOption({ label: 'Backlog' });
+  await page.waitForTimeout(500);
+  check(moves.length === 3 && await page.locator('.board-card-modal').count() === 0 && await atFocus() === 'Some other card', 'moving a card from inside it closes it, and the keyboard is on it in its new column');
+  await page.getByRole('button', { name: '+ Add card' }).nth(1).focus(); await page.keyboard.press('Enter');
+  await page.keyboard.type('One more'); await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  const add = await page.evaluate(() => [...document.querySelectorAll('.board-add-card-btn')].indexOf(document.activeElement));
+  check(moves.length === 4 && add === 1, 'after adding a card the keyboard is on + Add card of that column (' + add + ')');
   const [tab] = await Promise.all([c.waitForEvent('page'), link.click({ modifiers: ['ControlOrMeta'] })]);
   check(tab.url() === ORIGIN + '/card/12' && await page.locator('.board-card-modal').count() === 0, 'Ctrl+click opens the card in its own tab only');
   await c.close();
