@@ -20,6 +20,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
+import { cspHeader, watchCsp } from './csp.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(process.env.PLAYWRIGHT_FROM ? path.join(process.env.PLAYWRIGHT_FROM, 'x') : import.meta.url);
 let chromium;
@@ -61,7 +62,7 @@ const server = http.createServer((req, res) => {
   let f = path.join(DIST, url.pathname);
   if (!f.startsWith(DIST) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(DIST, 'index.html'); // try_files fallback
   const type = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.json': 'application/json' }[path.extname(f)] || 'application/octet-stream';
-  res.writeHead(200, { 'content-type': type }); fs.createReadStream(f).pipe(res);
+  res.writeHead(200, { 'content-type': type, ...cspHeader('http://127.0.0.1:9', 'wss://127.0.0.1:9') }); fs.createReadStream(f).pipe(res);
 });
 await new Promise(r => server.listen(PORT, r));
 
@@ -69,10 +70,12 @@ const browser = await chromium.launch({ args: ['--no-sandbox'] });
 // It signs for real: @cloistr/auth 2 refuses a signature that does not verify.
 const NIP07 = `window.nostr = { getPublicKey: async () => '${PK}', signEvent: e => window.__sign(JSON.parse(JSON.stringify(e))) };`;
 let failed = 0;
+const refused = [];
 const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) failed++; };
 
 async function ctx() {
   const c = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  watchCsp(c, refused);
   await c.exposeFunction('__sign', e => finalizeEvent(e, SK));
   await c.addInitScript(NIP07);
   return c;
@@ -252,6 +255,7 @@ async function mainArea(page, when) {
   await c.close();
 }
 
+check(refused.length === 0, 'the page needs nothing its Content-Security-Policy refuses' + refused.map(t => '\n     ' + t).join(''));
 console.log('API calls:', [...new Set(apiLog)].join(', '));
 await browser.close(); server.close();
 console.log(failed ? `${failed} FAILED` : 'ALL PASS');

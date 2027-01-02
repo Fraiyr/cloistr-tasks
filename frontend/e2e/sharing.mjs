@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { finalizeEvent, generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
+import { cspHeader, watchCsp } from './csp.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(process.env.PLAYWRIGHT_FROM ? path.join(process.env.PLAYWRIGHT_FROM, 'x') : import.meta.url);
@@ -28,6 +29,7 @@ const DIST = path.resolve(here, '../dist');
 const PORT = 4418, API_PORT = 4419, ORIGIN = `http://localhost:${PORT}`;
 const WAIT = 10000;
 let failed = 0;
+const cspRefused = [];
 
 // ---- the real backend, and the page in front of it as nginx serves it ----
 const backend = spawn(process.execPath, ['server.js'], {
@@ -55,7 +57,7 @@ const server = http.createServer((req, res) => {
   }
   let f = path.join(DIST, url.pathname);
   if (!f.startsWith(DIST) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(DIST, 'index.html');
-  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
+  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', ...cspHeader('http://127.0.0.1:9', 'wss://127.0.0.1:9') });
   fs.createReadStream(f).pipe(res);
 });
 
@@ -72,6 +74,7 @@ async function backendReady() {
 async function person(browser, name) {
   const sk = generateSecretKey(), pubkey = getPublicKey(sk);
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  watchCsp(context, cspRefused);
   await context.exposeFunction('__sign', e => finalizeEvent(e, sk));
   await context.addInitScript(pk => {
     window.nostr = { getPublicKey: async () => pk, signEvent: e => window.__sign(JSON.parse(JSON.stringify(e))) };
@@ -224,6 +227,7 @@ try {
     await guest.page.locator('.modal').getByRole('heading', { name: LIST }).waitFor();
     equal((await guest.api('GET', '/lists')).body.map(l => l.id), [list.id], 'lists the server gives them');
   });
+  await step('the page needs nothing its Content-Security-Policy refuses', async () => equal(cspRefused, [], 'what the browser refused'));
 } catch (e) {
   await report('could not run', e);
 } finally {
