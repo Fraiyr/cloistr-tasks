@@ -1742,7 +1742,8 @@ body {
   overflow-x: auto;
   overflow-y: auto;
   flex: 1;
-  align-items: flex-start;
+  /* Columns are as tall as the board, so a card can be dropped anywhere in one. */
+  align-items: stretch;
 }
 
 .board-column {
@@ -1754,6 +1755,11 @@ body {
   display: flex;
   flex-direction: column;
   max-height: calc(90dvh - 100px);
+}
+
+.board-column-collapsed,
+.board-column-new {
+  align-self: flex-start;
 }
 
 .board-column-new {
@@ -1831,7 +1837,7 @@ body {
 .board-columns-drag {
   display: flex;
   gap: 1rem;
-  align-items: flex-start;
+  align-items: stretch;
   min-width: min-content;
 }
 
@@ -1839,10 +1845,13 @@ body {
   flex: 0 0 280px;
   min-width: 280px;
   max-width: 320px;
+  display: flex;
 }
 
 .board-columns-drag .drag-content {
-  height: 100%;
+  flex: 1;
+  min-width: 0;
+  display: flex;
 }
 
 /* When columns are inside the drag wrapper, the inner .board-column

@@ -361,7 +361,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
 
   const renderColumn = (column) => (
     <div
-      className={'board-column' + (dropTargetColumnId === column.id ? ' board-column-drop-target' : '')}
+      className={'board-column' + (column.collapsed ? ' board-column-collapsed' : '') + (dropTargetColumnId === column.id ? ' board-column-drop-target' : '')}
       onDragOver={canWrite ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDropTargetColumnId(column.id); } : undefined}
       onDragLeave={(e) => {
         // Only clear if leaving the column itself, not entering a child.

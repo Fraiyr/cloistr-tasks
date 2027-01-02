@@ -266,6 +266,41 @@ async function mainArea(page, when) {
   await c.close();
 }
 
+// 6. Columns are as tall as the board: a card dropped far below an empty column's
+// heading lands in it. A full column scrolls inside itself, a collapsed one stays short.
+for (const access of ['write', 'owner']) { // an owner's columns sit in a wrapper, for reordering
+  const c = await ctx();
+  await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
+  const moves = []; let count = 5;
+  await c.route(/\/api\/boards\/7(\/|$)/, (route) => {
+    const q = route.request();
+    if (q.method() !== 'GET') { moves.push(q.url() + ' ' + q.postData()); return route.fulfill({ json: {} }); }
+    if (!q.url().endsWith('/7')) return route.fulfill({ json: [] });
+    const col = (id, name, cards, collapsed = false) => ({ id, name, color: null, sort_order: id, collapsed, cards });
+    return route.fulfill({ json: { access, tags: [], columns: [
+      col(1, 'Backlog', Array.from({ length: count }, (_, i) => card(300 + i, 'Card number ' + i, 1))), col(2, 'Empty', []), col(3, 'Folded', [], true)] } });
+  });
+  const page = await c.newPage();
+  await page.goto(ORIGIN + '/list/7');
+  const link = page.getByRole('link', { name: 'Card number 0' }); await link.waitFor();
+  const boxes = () => page.locator('.board-column').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: Math.round(r.height), bottom: r.bottom }; }));
+  const b = await boxes();
+  check(b[0].h > 250 && b[1].h === b[0].h && b[2].h < 100, access + ': an empty column is as tall as the fullest, a collapsed one is not (' + b.map(x => x.h) + ')');
+  const f = await link.boundingBox();
+  await page.mouse.move(f.x + 10, f.y + 5); await page.mouse.down(); await page.mouse.move(f.x + 30, f.y + 15, { steps: 4 });
+  await page.mouse.move(b[1].x + b[1].w / 2, b[0].bottom - 20, { steps: 12 }); await page.waitForTimeout(200); await page.mouse.up(); await page.waitForTimeout(500);
+  check(moves.length === 1 && /cards\/300\/move .*2/.test(moves[0]), access + ': a card dropped at the foot of an empty column lands in it (' + moves + ')');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `columns-${access}.png`) });
+  count = 40; await page.reload(); await link.waitFor();
+  const long = await boxes(), last = page.getByRole('link', { name: 'Card number 39' });
+  const view = await page.locator('.board-container').evaluate(e => ({ bottom: e.getBoundingClientRect().bottom, scrolls: e.scrollHeight > e.clientHeight + 1 }));
+  await last.scrollIntoViewIfNeeded();
+  check(long[0].bottom <= view.bottom && long[1].h === long[0].h && !view.scrolls && (await last.boundingBox()).y < view.bottom, access + ': a long column scrolls inside itself, down to its last card');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `columns-long-${access}.png`) });
+  await c.close();
+}
+
 check(refused.length === 0, 'the page needs nothing its Content-Security-Policy refuses' + refused.map(t => '\n     ' + t).join(''));
 console.log('API calls:', [...new Set(apiLog)].join(', '));
 await browser.close(); server.close();
