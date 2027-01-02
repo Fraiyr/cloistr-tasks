@@ -87,7 +87,28 @@ body {
   font-weight: 500;
 }
 
+/* Off the page until the keyboard reaches it */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 10000;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: var(--primary);
+  color: white;
+}
+
+.skip-link:not(:focus) {
+  transform: translateY(-200%);
+}
+
 /* Main Content */
+#main {
+  flex: 1;
+  outline: none;
+}
+
 .main-content {
   flex: 1;
   padding: 2rem;

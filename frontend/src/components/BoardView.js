@@ -11,6 +11,9 @@ import { priorityColor, dueLabel } from '../lib/cardFace';
 import { useEscapeKey } from '../lib/escapeKey';
 import { filtersInAddress, showFiltersInAddress } from '../lib/filterAddress';
 
+// Out of the board's box, but still in the page's main area.
+const overBoard = () => document.getElementById('main') || document.body;
+
 function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardMissing, onListUpdated, onListDeleted }) {
   const [columns, setColumns] = useState([]);
   const [access, setAccess] = useState(null);
@@ -776,7 +779,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
           apiCall={apiCall}
           user={user}
         />,
-        document.body
+        overBoard()
       )}
 
       {cardMenu.isOpen && contextCard && (
@@ -841,7 +844,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
             loadBoard();
           }}
         />,
-        document.body
+        overBoard()
       )}
     </>
   );

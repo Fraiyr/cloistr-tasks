@@ -3,6 +3,7 @@ import { Header, LoginModal } from '@cloistr/ui/components';
 import { useNostrAuth } from '@cloistr/auth';
 import { useAuth } from './AuthContext';
 import { serviceConfig } from '../lib/serviceConfig';
+import SkipLink from './SkipLink';
 
 const SIGNER_URL = serviceConfig.signerUrl;
 
@@ -47,23 +48,24 @@ function LoginScreen() {
 
   if (loading) {
     return (
-      <div className="app">
+      <main className="app">
         <div className="loading">
           <div className="spinner"></div>
           <p>Loading...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
     <div className="app">
+      <SkipLink />
       <Header
         activeServiceId="tasks"
         auth={{ authenticated: false, onSignIn: () => setShowLogin(true) }}
         signerUrl={SIGNER_URL}
       />
-      <div className="main-content">
+      <main id="main" tabIndex={-1} className="main-content">
         <div className="empty-state">
           <h1>Tasks</h1>
           <p>Daily routines, to-do lists and shared boards.</p>
@@ -71,7 +73,7 @@ function LoginScreen() {
             Sign In
           </button>
         </div>
-      </div>
+      </main>
       <LoginModal
         isOpen={showLogin}
         onClose={handleClose}

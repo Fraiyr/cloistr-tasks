@@ -36,19 +36,19 @@ function PublicBoardView({ boardId }) {
 
   if (state.status === 'loading') {
     return (
-      <div className="app">
+      <main className="app">
         <div className="loading">
           <div className="spinner"></div>
           <p>Loading board...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (state.status !== 'ready') {
     return (
       <div className="app public-board-page">
-        <div className="public-board-message">
+        <main className="public-board-message">
           <h2>{state.status === 'missing' ? 'Board not available' : 'Could not load this board'}</h2>
           <p>
             {state.status === 'missing'
@@ -56,7 +56,7 @@ function PublicBoardView({ boardId }) {
               : 'Something went wrong loading the board. Try again in a moment.'}
           </p>
           <a className="btn btn-primary" href="/">Open Tasks</a>
-        </div>
+        </main>
       </div>
     );
   }
@@ -68,7 +68,7 @@ function PublicBoardView({ boardId }) {
         <span className="public-board-badge">Public board · read only</span>
         <a className="btn btn-secondary btn-small" href="/">Open Tasks</a>
       </header>
-      <div className="board-container">
+      <main className="board-container">
         {state.columns.map(column => (
           <section key={column.id} className="board-column" aria-label={column.name}>
             <div className="board-column-header" style={{ borderTopColor: column.color || 'var(--primary)' }}>
@@ -82,7 +82,7 @@ function PublicBoardView({ boardId }) {
             </div>
           </section>
         ))}
-      </div>
+      </main>
     </div>
   );
 }

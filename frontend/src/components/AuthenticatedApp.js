@@ -14,6 +14,7 @@ import NotificationsOffBar from './NotificationsOffBar';
 import CalendarEndedBar from './CalendarEndedBar';
 import { registerServiceWorkerIfGranted } from '../lib/push';
 import { serviceConfig } from '../lib/serviceConfig';
+import SkipLink from './SkipLink';
 import {
   parseCardPath, parseListPath, showCardInAddressBar,
   openListInAddressBar, closeListInAddressBar, setOpenList,
@@ -396,6 +397,7 @@ function AuthenticatedApp() {
 
   return (
     <div className="app">
+      <SkipLink />
       {/* Feed the Header explicit auth state (tasks uses its own JWT session),
           so the navbar shows the signed-in user instead of "Sign In". */}
       <Header
@@ -404,6 +406,8 @@ function AuthenticatedApp() {
         signerUrl={serviceConfig.signerUrl}
       />
 
+      {/* Around the open board, list and card too: they are the page while open. */}
+      <main id="main" tabIndex={-1}>
       <div className="main-content">
         {cardLinkError && (
           <div className="card-link-error" role="alert">
@@ -703,6 +707,8 @@ function AuthenticatedApp() {
           ))}
         </div>
       )}
+
+      </main>
 
       <Footer />
     </div>

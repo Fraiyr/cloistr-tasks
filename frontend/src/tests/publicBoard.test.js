@@ -72,6 +72,11 @@ describe('wiring', () => {
     expect(view).toMatch(/fetch\(`\$\{API_BASE\}\/public\/boards\/\$\{boardId\}`, \{ credentials: 'omit' \}\)/);
   });
 
+  test('each of its three screens has one main area', () => {
+    expect(view.match(/<main\b/g)).toHaveLength(3);
+    expect(view.match(/<\/main>/g)).toHaveLength(3);
+  });
+
   test('the page shows nothing about people', () => {
     expect(view).not.toMatch(/pubkey|assignee|author/i);
   });

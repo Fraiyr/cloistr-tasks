@@ -78,6 +78,20 @@ async function ctx() {
   return c;
 }
 
+// One main area, and the first Tab offers the way past the header into it.
+async function mainArea(page, when) {
+  check(await page.locator('main').count() === 1, when + ': the page has one main area');
+  const before = page.url();
+  await page.keyboard.press('Tab');
+  const link = page.locator('.skip-link');
+  check(await link.evaluate(el => el === document.activeElement) && (await link.boundingBox()).y >= 0, when + ': the first Tab shows the skip link');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `skip-${when.replace(' ', '-')}.png`) });
+  await page.keyboard.press('Enter');
+  check(await page.evaluate(() => document.activeElement?.tagName) === 'MAIN' && page.url() === before, when + ': it leads into the main area, and the address stays');
+  await page.keyboard.press('Tab');
+  check(await page.evaluate(() => !!document.activeElement?.closest('main')), when + ': the next Tab is inside it');
+}
+
 // 1. Signed out, cold load /card/231: sign in, land on the card.
 {
   const c = await ctx(); const page = await c.newPage();
@@ -85,6 +99,7 @@ async function ctx() {
   await page.waitForTimeout(2500);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'a1-signed-out.png') });
   check(page.url() === ORIGIN + '/card/231', 'signed out: URL is still /card/231 at the sign-in screen (' + page.url() + ')');
+  await mainArea(page, 'signed out');
   await page.locator('.main-content').getByRole('button', { name: 'Sign In' }).click();
   await page.getByText(/Other (login methods|ways to sign in)/).click();
   await page.waitForTimeout(400);
@@ -94,6 +109,7 @@ async function ctx() {
   await modal.waitFor({ timeout: 10000 });
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'a2-card-open.png') });
   check(await modal.locator('.board-card-number').innerText() === '#231', 'after sign-in: card #231 detail is open');
+  check(await page.locator('main .board-card-modal').count() === 1, 'the open card is inside the main area');
   check(/Card two-three-one/.test(await modal.innerText()), 'after sign-in: it is the right card (title matches)');
   check(await page.locator('.board-view, .board-columns, [class*="board"]').first().isVisible(), 'the board holding the card is open behind it');
   check(page.url() === ORIGIN + '/card/231', 'URL stays /card/231 while the card is open');
@@ -142,6 +158,7 @@ async function ctx() {
   check(/Card #999 doesn't exist, or this account can't see it/.test(txt), 'missing card: clear message shown (' + txt.split('\n')[0] + ')');
   check(await page.locator('.board-card-modal').count() === 0, 'missing card: no board or card opened');
   check(new URL(page.url()).pathname === '/', 'missing card: address bar reset to /');
+  await mainArea(page, 'signed in');
   await c.close();
 }
 
