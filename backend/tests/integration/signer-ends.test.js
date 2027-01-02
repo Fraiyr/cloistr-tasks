@@ -224,7 +224,7 @@ test.each([['signed out everywhere', false], ['account deleted', true]])('%s: no
 });
 
 describe('settings', () => {
-  const url = 'http://signer:7778';
+  const url = 'http://signer:7779';
   test('both or neither', () => {
     expect(asksAboutEnds({})).toBe(false);
     expect(asksAboutEnds({ SIGNER_INTERNAL_URL: url, SIGNER_INTERNAL_API_SECRET: SECRET })).toBe(true);
