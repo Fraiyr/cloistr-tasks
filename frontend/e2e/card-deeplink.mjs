@@ -223,7 +223,8 @@ async function mainArea(page, when) {
   await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
     localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
   const moves = []; let at12 = 1;
-  await c.route('**/api/boards/7**', async (route) => {
+  // Not a glob: Playwright 1.49, which CI has, matches '7**' only up to the next slash.
+  await c.route(/\/api\/boards\/7(\/|$)/, async (route) => {
     const q = route.request();
     if (q.method() !== 'GET') { if (q.url().endsWith('/move')) at12 = JSON.parse(q.postData()).columnId; moves.push(q.method() + ' ' + q.url() + ' ' + q.postData()); return route.fulfill({ json: {} }); }
     const r = await route.fetch(); const body = await r.json();
@@ -260,6 +261,7 @@ async function mainArea(page, when) {
   const add = await page.evaluate(() => [...document.querySelectorAll('.board-add-card-btn')].indexOf(document.activeElement));
   check(moves.length === 4 && add === 1, 'after adding a card the keyboard is on + Add card of that column (' + add + ')');
   const [tab] = await Promise.all([c.waitForEvent('page'), link.click({ modifiers: ['ControlOrMeta'] })]);
+  await tab.waitForURL('**/card/12', { timeout: 10000 }).catch(() => {}); // it starts as about:blank
   check(tab.url() === ORIGIN + '/card/12' && await page.locator('.board-card-modal').count() === 0, 'Ctrl+click opens the card in its own tab only');
   await c.close();
 }
