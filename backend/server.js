@@ -13,6 +13,7 @@ import { emptyToNull, toIntOrNull, isDoneColumnName } from './utils.js';
 import { importData, earlierImport, fileHash, refuseTooManyEntries } from './lib/dataImport.js';
 import { authenticateToken, optionalAuth, issueJWT, requestsWithoutAccount, renewal, asksSigner, setSessionEnded, MAX_SESSION_SECONDS } from './middleware/auth.js';
 import { signerSession } from './lib/signerSession.js';
+import { asksAboutEnds, learnEnds, watchCalendarEnds, MAX_AGE } from './lib/signerEnds.js';
 import { accessLog } from './lib/accessLog.js';
 import { authenticateTokenOrNip98, checkAddress } from './middleware/nip98.js';
 import { listAccess, hasAccess, templateAccess, taskAccess, cardAccess } from './lib/access.js';
@@ -265,6 +266,7 @@ async function startServer() {
     process.on('uncaughtException', crash);
     process.on('unhandledRejection', crash);
     log.info('🚀 Starting Task Manager API...');
+    const asks = asksAboutEnds(); // stops here when it is half set up
     
     // Initialize database
     await initializeDatabase();
@@ -273,6 +275,7 @@ async function startServer() {
     pool = createAppPool();
     
     log.info('✅ Database connection established');
+    if (asks) watchCalendarEnds(pool);
     
     // The app runs without its figures, for example when the port is taken.
     figures.on('error', (error) => log.error('No figures:', error));
@@ -524,12 +527,15 @@ app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
   }
 });
 
-setSessionEnded(async ({ id, pubkey, began }) => (await pool.query(
-  `SELECT 1 FROM ended_sessions WHERE session_id = $1
-   UNION ALL
-   SELECT 1 FROM sign_in_cutoffs WHERE pubkey = $2 AND not_before >= to_timestamp($3)`,
-  [id, pubkey, began],
-)).rowCount > 0);
+setSessionEnded(async ({ id, pubkey, began }, write) => {
+  await learnEnds(pool, pubkey, write ? MAX_AGE.write : MAX_AGE.read);
+  return (await pool.query(
+    `SELECT 1 FROM ended_sessions WHERE session_id = $1
+     UNION ALL
+     SELECT 1 FROM sign_in_cutoffs WHERE pubkey = $2 AND not_before >= to_timestamp($3)`,
+    [id, pubkey, began],
+  )).rowCount > 0;
+});
 
 async function endSession(id) {
   await pool.query('DELETE FROM ended_sessions WHERE until < NOW()');
@@ -1918,10 +1924,12 @@ app.get('/api/ical/:token.ics', async (req, res) => {
       return res.status(400).json({ error: 'Invalid token format' });
     }
 
-    const userResult = await pool.query(
-      'SELECT user_id FROM user_settings WHERE ical_token = $1',
-      [token],
-    );
+    const ownerOf = () => pool.query('SELECT user_id FROM user_settings WHERE ical_token = $1', [token]);
+    let userResult = await ownerOf();
+    if (userResult.rows.length > 0) {
+      await learnEnds(pool, userResult.rows[0].user_id, MAX_AGE.read); // a deleted account's ends here
+      userResult = await ownerOf();
+    }
     if (userResult.rows.length === 0) {
       // No content: a calendar app must show an error, not an empty calendar.
       return res.status(404).end();

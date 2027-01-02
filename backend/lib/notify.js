@@ -8,6 +8,7 @@
  */
 
 import webpush from 'web-push';
+import { learnEnds, MAX_AGE } from './signerEnds.js';
 import { log } from './log.js';
 import { PushAgent, pushUrl } from './pushAddress.js';
 
@@ -77,8 +78,9 @@ export async function notifyBoardContributors(pool, listId, actorPubkey, title, 
 
     if (recipients.length === 0) return;
 
+    if ((await subscriptionsFor(pool, recipients)).length === 0) return;
+    await Promise.all(recipients.map((pubkey) => learnEnds(pool, pubkey, MAX_AGE.write)));
     const subs = await subscriptionsFor(pool, recipients);
-    if (subs.length === 0) return;
 
     // Keep the payload small (title/body/url only) — push services cap
     // message size, and a fat payload is unnecessary for a notification.

@@ -50,6 +50,11 @@ JWT_EXPIRES_IN=24h
 # Optional. Notifications go only to the push services of Chrome, Firefox, Safari
 # and Edge. Add others by name, or '*' for any public one:
 # PUSH_SERVICES=ntfy.example.com, *.push.example.com
+# Optional, only with a Cloistr Signer of your own: a sign-in to Tasks ends when its
+# account is signed out everywhere, recovered or deleted. Both or neither; the secret
+# is Tasks' own, at least 32 characters.
+# SIGNER_INTERNAL_URL=http://signer:7778
+# SIGNER_INTERNAL_API_SECRET=
 ```
 
 Frontend `.env`:

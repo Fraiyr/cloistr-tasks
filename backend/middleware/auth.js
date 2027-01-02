@@ -76,8 +76,9 @@ function renewal(session, live, now = Math.floor(Date.now() / 1000)) {
 }
 const asksSigner = (session) => !!session.signer || !session.since;
 
-// Has this sign-in been ended, by signing out of it or on all devices? server.js
-// supplies the answer.
+// Has this sign-in been ended, by signing out of it or on all devices, here or at
+// our signer? server.js supplies the answer, a fresher one before a write.
+const writes = (req) => !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
 let sessionEnded = async () => false;
 const setSessionEnded = (check) => { sessionEnded = check; };
 
@@ -155,7 +156,7 @@ const authenticateToken = async (req, res, next) => {
     const session = sessionOf(token);
     let ended;
     try {
-      ended = await sessionEnded(session);
+      ended = await sessionEnded(session, writes(req));
     } catch (error) {
       log.error('Session check failed:', error.message);
       return res.status(503).json({ error: 'Tasks is busy, please try again' });
@@ -190,7 +191,7 @@ const optionalAuth = async (req, res, next) => {
 
     // Verify JWT
     const user = verifyJWT(token);
-    req.user = user && !(await sessionEnded(sessionOf(token))) ? user : null;
+    req.user = user && !(await sessionEnded(sessionOf(token), writes(req))) ? user : null;
 
     next();
   } catch (error) {
