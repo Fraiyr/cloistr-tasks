@@ -247,3 +247,31 @@ test('an address saved before addresses were checked is not called', async () =>
   await notifyBoardContributors(pool, 1, 'me', 't', 'b');
   expect(sendNotification).not.toHaveBeenCalled();
 });
+
+describe('a notification that could not be sent: what the log says', () => {
+  const lineFor = async (error) => {
+    process.env.VAPID_PUBLIC_KEY = 'pub';
+    process.env.VAPID_PRIVATE_KEY = 'priv';
+    const pool = makePool(async (sql) => ({
+      rows: sql.includes('task_list_shares') ? [{ pubkey: 'bob' }]
+        : [{ id: 1, endpoint: 'https://push.example/ep1', p256dh: 'p1', auth: 'a1' }],
+    }));
+    sendNotification.mockRejectedValueOnce(error);
+    const printed = jest.spyOn(console, 'error').mockImplementation(() => {});
+    await notifyBoardContributors(pool, 1, 'actor', 'Title', 'Body');
+    const lines = printed.mock.calls.flat().join('\n');
+    printed.mockRestore();
+    return lines;
+  };
+
+  // The other server chooses these words, and they can hold a person's name.
+  test.each([
+    ['an answer', { statusCode: 400, body: 'Alice Example' }, 'status 400'],
+    ['a failed connection', { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }, 'ERR_TLS_CERT_ALTNAME_INVALID'],
+    ['neither', {}, 'no status'],
+  ])('%s: the status or code, never the words', async (_, extra, expected) => {
+    const line = await lineFor(Object.assign(new Error('no device for Alice Example'), extra));
+    expect(line).toContain('Push send failed: ' + expected);
+    expect(line).not.toContain('Alice');
+  });
+});

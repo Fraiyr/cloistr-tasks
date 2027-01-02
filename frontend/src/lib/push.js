@@ -57,6 +57,13 @@ export async function registerServiceWorkerIfGranted() {
   }
 }
 
+/** The server never sends to this browser's service: then they are off here too, and Settings shows it. */
+async function serviceRefused(response, subscription) {
+  if ((await response.json().catch(() => null))?.code !== 'PUSH_SERVICE_UNKNOWN') return false;
+  await subscription.unsubscribe();
+  return true;
+}
+
 /**
  * Full opt-in flow: request permission, register the service worker,
  * subscribe to push, and save the subscription on the backend.
@@ -102,6 +109,9 @@ export async function subscribeToPush(apiCall) {
     }),
   });
   if (!saveRes.ok) {
+    if (await serviceRefused(saveRes, subscription)) {
+      throw new Error('Tasks cannot send notifications to this browser: it uses a notification service we do not support.');
+    }
     throw new Error('Failed to save push subscription');
   }
 
@@ -183,6 +193,7 @@ export async function claimPush(pubkey, apiCall) {
   const { endpoint, keys } = subscription.toJSON();
   const saved = await apiCall('/push/subscribe', { method: 'POST', body: JSON.stringify({ endpoint, keys }) });
   if (saved.ok) localStorage.setItem(PUSH_FOR, mine);
+  else await serviceRefused(saved, subscription);
 }
 
 /** Did a sign-out here stop this person's notifications, and are they yet to answer? */

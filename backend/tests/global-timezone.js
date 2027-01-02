@@ -6,7 +6,10 @@
  * once looked hours expired on an Eastern host). Pinning a western zone makes
  * such bugs fail here, on every machine. Setting TZ inside a test file does
  * not work: Jest gives each file its own copy of process.env.
+ *
+ * The invented push service of the tests counts as known.
  */
 export default function globalTimezone() {
   process.env.TZ = 'America/New_York';
+  process.env.PUSH_SERVICES = 'push.example, *.push.example';
 }

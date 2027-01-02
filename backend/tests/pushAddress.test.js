@@ -13,8 +13,29 @@ test.each([
 
 test.each([
   'https://fcm.googleapis.com/fcm/send/abc:APA91b_-x', 'https://updates.push.services.mozilla.com/wpush/v2/gAAAA', 'https://web.push.apple.com/QOx-_1',
-  'https://wns2-by3p.notify.windows.com/w/?token=BQYAAA%3d%3d', 'https://jmt17.google.com/fcm/send/x', 'https://push.example:443/a',
+  'https://wns2-by3p.notify.windows.com/w/?token=BQYAAA%3d%3d', 'https://push.example:443/a',
 ])('a push service: %s', (address) => expect(pushUrl(address)).toBe(new URL(address).href));
+
+describe('which services', () => {
+  const before = process.env.PUSH_SERVICES;
+  afterEach(() => { process.env.PUSH_SERVICES = before; });
+  const ok = (host) => pushUrl(`https://${host}/x`) !== null;
+
+  test('without a setting only the browsers own, and nothing that merely looks like one', () => {
+    delete process.env.PUSH_SERVICES;
+    expect(['fcm.googleapis.com', 'web.push.apple.com', 'wns2-by3p.notify.windows.com', 'updates.push.services.mozilla.com'].map(ok)).toEqual([true, true, true, true]);
+    expect(['push.example', 'evil-fcm.googleapis.com', 'fcm.googleapis.com.evil.example', 'push.apple.com', 'evilpush.apple.com', 'x.notify.windows.com.evil.example'].map(ok))
+      .toEqual([false, false, false, false, false, false]);
+  });
+  test('a server of your own adds to them', () => {
+    process.env.PUSH_SERVICES = 'ntfy.example, *.Up.example';
+    expect(['ntfy.example', 'a.up.example', 'fcm.googleapis.com', 'other.example'].map(ok)).toEqual([true, true, true, false]);
+  });
+  test('any service: still no address in numbers, still https', () => {
+    process.env.PUSH_SERVICES = '*';
+    expect([ok('other.example'), ok('10.0.0.1'), pushUrl('http://other.example/')]).toEqual([true, false, null]);
+  });
+});
 
 test.each(['0.0.0.0', '10.1.2.3', '100.64.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.168.1.1', '198.18.0.1', '224.0.0.1',
   '255.255.255.255', '::', '::1', '::ffff:8.8.8.8', '64:ff9b::a00:1', 'fc00::1', 'fd12::1', 'fe80::1', 'ff02::1', '2001::1', '2001:db8::1', '2002:a00:1::', 'x', ''])(
