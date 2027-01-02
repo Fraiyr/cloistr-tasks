@@ -220,7 +220,8 @@ async function mainArea(page, when) {
   await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
     localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
   const moves = [];
-  await c.route('**/api/boards/7**', async (route) => {
+  // Not a glob: Playwright 1.49, which CI has, matches '7**' only up to the next slash.
+  await c.route(/\/api\/boards\/7(\/|$)/, async (route) => {
     const q = route.request();
     if (q.method() !== 'GET') { moves.push(q.method() + ' ' + q.url() + ' ' + q.postData()); return route.fulfill({ json: {} }); }
     const r = await route.fetch(); const body = await r.json();
@@ -248,6 +249,7 @@ async function mainArea(page, when) {
   check(await page.getByRole('combobox', { name: 'Move to column' }).isVisible(), 'an open card has its column chooser too');
   await page.keyboard.press('Escape');
   const [tab] = await Promise.all([c.waitForEvent('page'), link.click({ modifiers: ['ControlOrMeta'] })]);
+  await tab.waitForURL('**/card/12', { timeout: 10000 }).catch(() => {}); // it starts as about:blank
   check(tab.url() === ORIGIN + '/card/12' && await page.locator('.board-card-modal').count() === 0, 'Ctrl+click opens the card in its own tab only');
   await c.close();
 }
