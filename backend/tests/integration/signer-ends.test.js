@@ -16,7 +16,7 @@ const { app, setPool } = await import('../../server.js');
 const { asksAboutEnds, learnCalendarEnds, _forget } = await import('../../lib/signerEnds.js');
 const { notifyBoardContributors } = await import('../../lib/notify.js');
 
-const ME = 'a1'.repeat(32), OTHER = 'b2'.repeat(32), SECRET = 's'.repeat(32);
+const ME = '5a'.repeat(32), OTHER = '5b'.repeat(32), SECRET = 's'.repeat(32);
 const KEYS = ['SIGNER_INTERNAL_URL', 'SIGNER_INTERNAL_API_SECRET', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'];
 const before = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 const real = Date.now;
