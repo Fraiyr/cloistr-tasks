@@ -194,6 +194,22 @@ describe('signing out of Tasks on all devices', () => {
     expect(await works(await signIn())).toBe(true);
   });
 
+  test('the calendar address goes on, unless it is to end too', async () => {
+    const token = await signIn();
+    await call('get', '/user/profile', token);
+    const address = (await call('post', '/user/ical-token', token)).body.ical_token;
+    const feed = async () => (await supertest(app).get(`/api/ical/${address}.ics`)).status;
+    for (const body of [undefined, { calendar: false }, { calendar: 'true' }]) {
+      await pool.query('DELETE FROM sign_in_cutoffs WHERE pubkey = $1', [pk]);
+      expect((await everywhere(token).send(body)).status).toBe(204);
+      expect(await feed()).toBe(200);
+    }
+    await pool.query('DELETE FROM sign_in_cutoffs WHERE pubkey = $1', [pk]);
+    expect((await everywhere(token).send({ calendar: true })).status).toBe(204);
+    expect(await feed()).toBe(404);
+    expect(await works(token)).toBe(false);
+  });
+
   test('a second time moves the line, never back', async () => {
     const first = await signIn();
     await everywhere(first);

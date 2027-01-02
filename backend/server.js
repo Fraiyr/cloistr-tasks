@@ -553,14 +553,17 @@ app.post('/api/auth/logout', authenticateToken, async (req, res) => {
 
 // Sign out of Tasks on all devices: also sign-ins that nothing else ties down,
 // such as an extension's in another browser. The person's next sign-in works.
+// Their calendar address goes on, since other programs use it, unless the body
+// says { calendar: true }. One statement: all of it happens, or nothing.
 app.post('/api/auth/logout-everywhere', authenticateToken, async (req, res) => {
   try {
     await pool.query(
-      `INSERT INTO sign_in_cutoffs (pubkey, not_before) VALUES ($1, NOW())
+      `WITH notifications AS (DELETE FROM push_subscriptions WHERE user_pubkey = $1),
+         calendar AS (UPDATE user_settings SET ical_token = NULL WHERE user_id = $1 AND $2::boolean)
+       INSERT INTO sign_in_cutoffs (pubkey, not_before) VALUES ($1, NOW())
        ON CONFLICT (pubkey) DO UPDATE SET not_before = GREATEST(sign_in_cutoffs.not_before, EXCLUDED.not_before)`,
-      [req.user.pubkey],
+      [req.user.pubkey, req.body?.calendar === true],
     );
-    await pool.query('DELETE FROM push_subscriptions WHERE user_pubkey = $1', [req.user.pubkey]);
     res.status(204).end();
   } catch (error) {
     log.error('Sign-out on all devices failed:', error);

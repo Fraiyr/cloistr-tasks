@@ -37,12 +37,16 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
   const [theme, setTheme] = useState(suite?.theme || 'system');
   const [loading, setLoading] = useState(false);
   const [signOutFailed, setSignOutFailed] = useState(false);
+  const [endCalendar, setEndCalendar] = useState(false);
 
   const signOutEverywhere = async () => {
     if (!window.confirm('Sign out of Tasks on all devices, this one too?')) return;
     setLoading(true);
     setSignOutFailed(false);
-    const done = await apiCall('/auth/logout-everywhere', { method: 'POST' }).then(r => r.ok, () => false);
+    const done = await apiCall('/auth/logout-everywhere', {
+      method: 'POST',
+      body: JSON.stringify({ calendar: endCalendar }),
+    }).then(r => r.ok, () => false);
     setLoading(false);
     if (done) logout();
     else setSignOutFailed(true);
@@ -566,6 +570,18 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
 
           <div className="settings-section">
             <h3>Signing out</h3>
+            {icalToken && (
+              <div className="form-group">
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={endCalendar} onChange={e => setEndCalendar(e.target.checked)} />
+                  End my calendar address too
+                </label>
+                <small>
+                  Otherwise it goes on working, since you gave it to another program: whoever has it can read
+                  your tasks. End it if it may have been on a device you lost.
+                </small>
+              </div>
+            )}
             <div className="form-group">
               <button type="button" className="btn btn-danger" onClick={signOutEverywhere} disabled={loading}>
                 Sign out of Tasks on all devices

@@ -17,7 +17,7 @@ const auth = vi.hoisted(() => {
       server.puts.push(JSON.parse(options.body));
       return reply(200, {});
     }
-    if (url === '/auth/logout-everywhere') { server.asked.push(options.method); return reply(server.everywhere, {}); }
+    if (url === '/auth/logout-everywhere') { server.asked.push([options.method, options.body]); return reply(server.everywhere, {}); }
     if (url === '/user/ical-token') {
       if (options.method === 'POST') server.calendar = { ical_token: 'f'.repeat(64), ended: false };
       return reply(200, server.calendar);
@@ -149,7 +149,21 @@ describe('sign out of Tasks on all devices', () => {
     window.confirm = () => true;
     await press();
     await waitFor(() => expect(server.out).toBe(1));
-    expect(server.asked).toEqual(['POST']);
+    expect(server.asked).toEqual([['POST', '{"calendar":false}']]);
+    expect(screen.queryByLabelText('End my calendar address too')).toBeNull(); // there is none
+  });
+
+  test('with a calendar address: says that it goes on, and ends it only when asked to', async () => {
+    window.confirm = () => true;
+    server.calendar = { ical_token: 'f'.repeat(64), ended: false };
+    await open();
+    const box = await screen.findByLabelText('End my calendar address too');
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(/Otherwise it goes on working/)).toBeTruthy();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of Tasks on all devices' }));
+    await waitFor(() => expect(server.out).toBe(1));
+    expect(server.asked).toEqual([['POST', '{"calendar":true}']]);
   });
 
   test('says so when it did not work, and stays signed in', async () => {
