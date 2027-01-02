@@ -131,6 +131,28 @@ test.each(SILENCE)('the signer %s: nobody is signed out, and nobody it ended com
   expect([await read(t), await write(t), await read(old)]).toEqual([200, 201, 401]);
 }, 15000);
 
+test('somebody known to be signed out is refused at once, without asking the signer', async () => {
+  answer = says(START - 50);
+  expect(await read(token())).toBe(401);
+  _forget(); asked = []; answer = () => ['hang'];
+  const t0 = real();
+  expect([await read(token()), await write(token())]).toEqual([401, 401]);
+  expect(asked).toHaveLength(0);
+  expect(real() - t0).toBeLessThan(1000);
+});
+
+test('an older answer, as another pod may have, never lowers the time that is there', async () => {
+  const stored = async () => (await pool.query('SELECT EXTRACT(EPOCH FROM not_before)::int AS t FROM sign_in_cutoffs WHERE pubkey = $1', [ME])).rows[0].t;
+  answer = says(START - 10);
+  await read(token(START - 5));
+  expect(await stored()).toBe(START - 11);
+  _forget(); answer = says(START - 50);
+  expect(await read(token(START - 5))).toBe(200); // asks, and is told the older time
+  expect(asked).toHaveLength(2);
+  expect(await stored()).toBe(START - 11);
+  expect(await read(token(START - 30))).toBe(401);
+});
+
 test('after a failure the same key is not asked about again for ten seconds', async () => {
   const t = token();
   answer = () => [503, {}];

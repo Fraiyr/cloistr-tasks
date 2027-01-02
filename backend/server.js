@@ -528,13 +528,17 @@ app.post('/api/auth/refresh', authenticateToken, async (req, res) => {
 });
 
 setSessionEnded(async ({ id, pubkey, began }, write) => {
-  await learnEnds(pool, pubkey, write ? MAX_AGE.write : MAX_AGE.read);
-  return (await pool.query(
+  const over = async () => (await pool.query(
     `SELECT 1 FROM ended_sessions WHERE session_id = $1
      UNION ALL
      SELECT 1 FROM sign_in_cutoffs WHERE pubkey = $2 AND not_before >= to_timestamp($3)`,
     [id, pubkey, began],
   )).rowCount > 0;
+  // What we know comes first: over stays over, without asking the signer.
+  if (await over()) return true;
+  if (!asksAboutEnds()) return false;
+  await learnEnds(pool, pubkey, write ? MAX_AGE.write : MAX_AGE.read);
+  return over();
 });
 
 async function endSession(id) {
