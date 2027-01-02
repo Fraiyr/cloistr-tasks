@@ -104,6 +104,10 @@ body {
 }
 
 /* Main Content */
+[role="dialog"]:focus {
+  outline: none;
+}
+
 #main {
   flex: 1;
   outline: none;

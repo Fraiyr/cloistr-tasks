@@ -10,6 +10,7 @@ import {
   unsubscribeFromPush,
 } from '../lib/push';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 
 // Every zone the browser knows, with the saved one and this device's own first.
 function timezoneOptions(saved) {
@@ -95,6 +96,7 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const dialog = useDialog('User Settings');
   useEscapeKey(onClose);
 
   const handleSave = async () => {
@@ -224,8 +226,8 @@ function UserSettings({ onClose, apiCall, pubkey, logout, userSettings, setUserS
   ];
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal large" onClick={e => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+      <div className="modal large" {...dialog} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2>User Settings</h2>
           <p>Customize your task manager experience</p>

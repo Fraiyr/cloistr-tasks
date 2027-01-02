@@ -9,6 +9,7 @@ import { formatPubkey } from '../lib/pubkeyDisplay';
 import { cardUrl, copyText, showCardInAddressBar } from '../lib/cardLink';
 import { priorityColor, dueLabel } from '../lib/cardFace';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 import { filtersInAddress, showFiltersInAddress } from '../lib/filterAddress';
 
 // Out of the board's box, but still in the page's main area.
@@ -145,6 +146,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
     if (showActivity) loadActivity();
   }, [showActivity, loadActivity]);
 
+  const dialog = useDialog(boardName);
   useEscapeKey(() => {
     if (showActivity) setShowActivity(false);
     else if (selectedCard) setSelectedCard(null);
@@ -323,8 +325,8 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
 
   if (loading) {
     return (
-      <div className="modal-overlay" onClick={onClose}>
-        <div className="modal large" onClick={e => e.stopPropagation()}>
+      <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+        <div className="modal large" {...dialog} onClick={e => e.stopPropagation()}>
           <div className="loading">
             <div className="spinner"></div>
             <p>Loading board...</p>
@@ -336,8 +338,8 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
 
   if (error) {
     return (
-      <div className="modal-overlay" onClick={onClose}>
-        <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+        <div className="modal" {...dialog} onClick={e => e.stopPropagation()}>
           <h3>Error</h3>
           <p>{error}</p>
           <div className="modal-actions">
@@ -525,8 +527,8 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
 
   return (
     <>
-      <div className="modal-overlay" onClick={onClose}>
-        <div className="board-modal" onClick={e => e.stopPropagation()}>
+      <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+        <div className="board-modal" {...dialog} onClick={e => e.stopPropagation()}>
           <div className="board-header">
             <div className="board-header-left">
               <div

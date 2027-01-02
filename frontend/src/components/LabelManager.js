@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import LabelChip from './LabelChip';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 
 const DEFAULT_COLORS = [
   '#6366f1', '#3b82f6', '#10b981', '#f59e0b',
@@ -17,6 +18,7 @@ function LabelManager({ apiCall, onClose }) {
   const [editName, setEditName] = useState('');
   const [editColor, setEditColor] = useState('');
 
+  const dialog = useDialog('Manage Labels');
   useEscapeKey(onClose);
 
   useEffect(() => { loadLabels(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -96,8 +98,8 @@ function LabelManager({ apiCall, onClose }) {
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+      <div className="modal" {...dialog} onClick={(e) => e.stopPropagation()}>
         <h3>Manage Labels</h3>
 
         {loading ? (

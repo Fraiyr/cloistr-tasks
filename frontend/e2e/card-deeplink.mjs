@@ -162,6 +162,44 @@ async function mainArea(page, when) {
   await c.close();
 }
 
+// 4. The pop-ups with the keyboard only: it stays inside, and goes back where it came from.
+{
+  const c = await ctx();
+  await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
+  const page = await c.newPage();
+  const dialog = (name) => page.getByRole('dialog', { name, exact: true });
+  const inside = (name) => dialog(name).evaluate(el => el.contains(document.activeElement));
+  const focusedText = () => page.evaluate(() => document.activeElement.textContent.trim());
+  const stays = async (name) => { for (const key of ['Tab', 'Shift+Tab']) for (let i = 0; i < 45; i++) { await page.keyboard.press(key); if (!await inside(name)) return false; } return true; };
+  await page.goto(ORIGIN + '/');
+  for (const [button, name] of [['Settings', 'User Settings'], ['Labels', 'Manage Labels'], ['+ Add List', 'Create New List']]) {
+    await page.getByRole('button', { name: button }).first().focus();
+    await page.keyboard.press('Enter');
+    await dialog(name).waitFor();
+    check(await inside(name) && await stays(name), name + ': the keyboard starts and stays inside');
+    await page.keyboard.press('Escape');
+    check(await dialog(name).count() === 0 && (await focusedText()).includes(button), name + ': Escape closes it, back at its button');
+  }
+  await page.getByRole('heading', { name: 'Morning routine' }).click();
+  await dialog('Morning routine').getByRole('button', { name: '+ Add Task' }).focus();
+  await page.keyboard.press('Enter');
+  await dialog('Add New Task').waitFor();
+  await page.keyboard.type('Water the plants');
+  check(await page.evaluate(() => document.activeElement.value) === 'Water the plants', 'typing in a form over a list keeps the cursor');
+  check(await stays('Add New Task'), 'a form over a list: the keyboard stays in the form');
+  await page.mouse.click(5, 300);
+  await page.waitForTimeout(200);
+  check(await dialog('Add New Task').count() === 0 && await dialog('Morning routine').isVisible(), 'a click beside the form closes the form, not the list');
+  check(await focusedText() === '+ Add Task', 'and leads back to + Add Task');
+  await page.goto(ORIGIN + '/card/231');
+  await dialog('Card #231: Card two-three-one').waitFor();
+  check(await stays('Card #231: Card two-three-one'), 'a card over its board: the keyboard stays in the card');
+  await page.keyboard.press('Escape');
+  check(await inside('Fleet board') && await stays('Fleet board'), 'closing the card leads to the board');
+  await c.close();
+}
+
 console.log('API calls:', [...new Set(apiLog)].join(', '));
 await browser.close(); server.close();
 console.log(failed ? `${failed} FAILED` : 'ALL PASS');

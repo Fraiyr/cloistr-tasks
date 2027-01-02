@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import TaskFields from './TaskFields';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 
 function AddTaskModal({ listId, onClose, onSave, apiCall, parentTemplateId }) {
   const [formData, setFormData] = useState({
@@ -18,6 +19,7 @@ function AddTaskModal({ listId, onClose, onSave, apiCall, parentTemplateId }) {
   const [selectedLabels, setSelectedLabels] = useState([]);
   const [loading, setLoading] = useState(false);
 
+  const dialog = useDialog(parentTemplateId ? 'Add Sub-task' : 'Add New Task');
   useEscapeKey(onClose);
 
   useEffect(() => {
@@ -63,8 +65,8 @@ function AddTaskModal({ listId, onClose, onSave, apiCall, parentTemplateId }) {
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+      <div className="modal" {...dialog} onClick={(e) => e.stopPropagation()}>
         <h3>{parentTemplateId ? 'Add Sub-task' : 'Add New Task'}</h3>
 
         <form onSubmit={handleSubmit}>

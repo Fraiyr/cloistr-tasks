@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import TaskFields from './TaskFields';
 import AddTaskModal from './AddTaskModal';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 
 function EditTaskModal({ task, onClose, onSave, onDelete, apiCall }) {
   const [formData, setFormData] = useState({
@@ -22,6 +23,7 @@ function EditTaskModal({ task, onClose, onSave, onDelete, apiCall }) {
   const [deleting, setDeleting] = useState(false);
 
   // While Add Subtask is open it is the top layer and handles Escape itself.
+  const dialog = useDialog('Edit Task');
   useEscapeKey(onClose, !showAddSubtask);
 
   useEffect(() => {
@@ -142,8 +144,8 @@ function EditTaskModal({ task, onClose, onSave, onDelete, apiCall }) {
     || task.reminder_offset_minutes != null || (task.labels || []).length);
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" style={showAddSubtask ? { display: 'none' } : undefined} onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+      <div className="modal" {...dialog} style={showAddSubtask ? { display: 'none' } : undefined} onClick={(e) => e.stopPropagation()}>
         <h3>Edit Task</h3>
 
         <form onSubmit={handleSubmit}>
