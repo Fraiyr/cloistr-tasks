@@ -13,7 +13,11 @@ const AGAIN_AFTER_FAILURE_MS = 10_000;
 const MOST_KEYS = 10_000;
 
 const known = new Map(); // pubkey -> { at, answer, failedAt, asking, stored }
-export const _forget = () => known.clear(); // for tests
+// After a few failures in a row nobody waits for the signer: for the length of the
+// pause all go on with what is known, and then ONE request finds out whether it is back.
+const FAILURES_TO_PAUSE = 3;
+const signer = { failures: 0, pausedUntil: 0 };
+export const _forget = () => { known.clear(); signer.failures = 0; signer.pausedUntil = 0; }; // for tests
 
 /** Are we to ask? Throws when it is half set up: that must not look like "off". */
 export function asksAboutEnds(env = process.env) {
@@ -51,10 +55,16 @@ async function answerAbout(pubkey, maxAge) {
   const now = Date.now();
   if (entry.answer && now - entry.at < maxAge) return entry;
   if (entry.failedAt && now - entry.failedAt < AGAIN_AFTER_FAILURE_MS) return entry;
+  if (!entry.asking && signer.failures >= FAILURES_TO_PAUSE) {
+    if (now < signer.pausedUntil) return { ...entry, failedAt: now };
+    signer.pausedUntil = now + AGAIN_AFTER_FAILURE_MS; // this one asks, the others still do not wait
+  }
   entry.asking ||= ask(pubkey)
-    .then((answer) => Object.assign(entry, { answer, at: now, failedAt: null }))
+    .then((answer) => { signer.failures = 0; Object.assign(entry, { answer, at: now, failedAt: null }); })
     .catch((error) => {
       entry.failedAt = Date.now();
+      signer.failures += 1;
+      signer.pausedUntil = entry.failedAt + AGAIN_AFTER_FAILURE_MS;
       log.warn(`The signer did not say which sign-ins have ended: ${error.code || error.name}`);
     })
     .finally(() => { entry.asking = null; });

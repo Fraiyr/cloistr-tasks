@@ -141,6 +141,30 @@ test('after a failure the same key is not asked about again for ten seconds', as
   expect(await read(t)).toBe(401);
 });
 
+test('after three failures in a row nobody waits for the signer, and one request finds it back', async () => {
+  const person = (n) => token(START - 100, n.toString(16).padStart(2, '0').repeat(32));
+  // One that was ended before the silence stays out through the pause.
+  answer = says(START - 50);
+  expect(await read(token())).toBe(401);
+  asked = []; ahead = 130; answer = () => ['hang'];
+  await Promise.all([1, 2, 3].map((n) => read(person(n))));
+  expect(asked).toHaveLength(3);
+  const t0 = real();
+  expect(await Promise.all([4, 5, 6, 7].map((n) => read(person(n))))).toEqual([200, 200, 200, 200]);
+  expect(await read(token())).toBe(401);
+  expect(real() - t0).toBeLessThan(1500);
+  expect(asked).toHaveLength(3);
+  // The pause is over, the signer still silent: one asks, the others go on.
+  ahead += 11;
+  expect(await Promise.all([4, 5, 6, 7].map((n) => read(person(n))))).toEqual([200, 200, 200, 200]);
+  expect(asked).toHaveLength(4);
+  // It is back: the first finds out, and then everybody is asked about again.
+  ahead += 11; answer = says(null);
+  await read(person(5));
+  await Promise.all([6, 7].map((n) => read(person(n))));
+  expect(asked).toHaveLength(7);
+});
+
 test('many requests at once ask once', async () => {
   const t = token();
   await Promise.all([1, 2, 3, 4, 5].map(() => read(t)));
