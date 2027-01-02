@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(process.env.PLAYWRIGHT_FROM ? path.join(process.env.PLAYWRIGHT_FROM, 'x') : import.meta.url);
 let chromium;
@@ -27,7 +28,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
 const DIST = path.resolve(here, '../dist');
 const SHOTS = process.env.SHOTS_DIR || null;
 const PORT = 4417, ORIGIN = `http://localhost:${PORT}`;
-const PK = 'a'.repeat(64);
+const SK = generateSecretKey(), PK = getPublicKey(SK);
 const card = (id, title, column_id) => ({ id, column_id, title, description: 'Deep-link target', priority: 3,
   due_date: null, author_pubkey: PK, assignee_pubkey: null, sort_order: id, external_id: null,
   external_source: null, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', tags: [], checklist: null });
@@ -65,13 +66,14 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.listen(PORT, r));
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
-const NIP07 = `window.nostr = { getPublicKey: async () => '${PK}',
-  signEvent: async (e) => ({ ...e, pubkey: '${PK}', id: '0'.repeat(64), sig: '0'.repeat(128) }) };`;
+// It signs for real: @cloistr/auth 2 refuses a signature that does not verify.
+const NIP07 = `window.nostr = { getPublicKey: async () => '${PK}', signEvent: e => window.__sign(JSON.parse(JSON.stringify(e))) };`;
 let failed = 0;
 const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) failed++; };
 
 async function ctx() {
   const c = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await c.exposeFunction('__sign', e => finalizeEvent(e, SK));
   await c.addInitScript(NIP07);
   return c;
 }
