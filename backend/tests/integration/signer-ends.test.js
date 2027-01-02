@@ -214,6 +214,18 @@ describe('calendar addresses', () => {
     expect(await feed(b)).toBe(404);
   });
 
+  test('signed out first, account deleted later: ends, though that sign-in is no longer asked about', async () => {
+    const t = token(START - 100), a = await address(t);
+    _forget(); answer = says(START - 50);
+    expect(await learnCalendarEnds(pool)).toBe(true);
+    expect((await call('get', '/user/profile', t)).status).toBe(401);
+    expect(await feed(a)).toBe(200);
+    _forget(); answer = says(START - 5, true);
+    expect((await call('get', '/user/profile', t)).status).toBe(401);
+    expect(await learnCalendarEnds(pool)).toBe(true);
+    expect((await pool.query('SELECT ical_token FROM user_settings WHERE user_id = $1', [ME])).rows).toEqual([{ ical_token: null }]);
+  });
+
   test('one that nobody opens ends by the daily look', async () => {
     const a = await address(token());
     _forget(); answer = says(START - 50, true);

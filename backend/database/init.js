@@ -77,13 +77,14 @@ async function createDatabase(dbName) {
   }
 }
 
-// Check if tables exist
+// Check if our tables exist. They are in the schema of our login, which in
+// production is not "public".
 async function tablesExist(pool) {
   try {
     const result = await pool.query(`
       SELECT table_name
       FROM information_schema.tables
-      WHERE table_schema = 'public'
+      WHERE table_schema = current_schema()
       AND table_name IN ('task_lists', 'task_templates', 'tasks')
     `);
     return result.rows.length === 3;
