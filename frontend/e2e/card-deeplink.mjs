@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(process.env.PLAYWRIGHT_FROM ? path.join(process.env.PLAYWRIGHT_FROM, 'x') : import.meta.url);
 let chromium;
@@ -27,7 +28,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
 const DIST = path.resolve(here, '../dist');
 const SHOTS = process.env.SHOTS_DIR || null;
 const PORT = 4417, ORIGIN = `http://localhost:${PORT}`;
-const PK = 'a'.repeat(64);
+const SK = generateSecretKey(), PK = getPublicKey(SK);
 const card = (id, title, column_id) => ({ id, column_id, title, description: 'Deep-link target', priority: 3,
   due_date: null, author_pubkey: PK, assignee_pubkey: null, sort_order: id, external_id: null,
   external_source: null, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', tags: [], checklist: null });
@@ -65,15 +66,30 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.listen(PORT, r));
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
-const NIP07 = `window.nostr = { getPublicKey: async () => '${PK}',
-  signEvent: async (e) => ({ ...e, pubkey: '${PK}', id: '0'.repeat(64), sig: '0'.repeat(128) }) };`;
+// It signs for real: @cloistr/auth 2 refuses a signature that does not verify.
+const NIP07 = `window.nostr = { getPublicKey: async () => '${PK}', signEvent: e => window.__sign(JSON.parse(JSON.stringify(e))) };`;
 let failed = 0;
 const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) failed++; };
 
 async function ctx() {
   const c = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await c.exposeFunction('__sign', e => finalizeEvent(e, SK));
   await c.addInitScript(NIP07);
   return c;
+}
+
+// One main area, and the first Tab offers the way past the header into it.
+async function mainArea(page, when) {
+  check(await page.locator('main').count() === 1, when + ': the page has one main area');
+  const before = page.url();
+  await page.keyboard.press('Tab');
+  const link = page.locator('.skip-link');
+  check(await link.evaluate(el => el === document.activeElement) && (await link.boundingBox()).y >= 0, when + ': the first Tab shows the skip link');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `skip-${when.replace(' ', '-')}.png`) });
+  await page.keyboard.press('Enter');
+  check(await page.evaluate(() => document.activeElement?.tagName) === 'MAIN' && page.url() === before, when + ': it leads into the main area, and the address stays');
+  await page.keyboard.press('Tab');
+  check(await page.evaluate(() => !!document.activeElement?.closest('main')), when + ': the next Tab is inside it');
 }
 
 // 1. Signed out, cold load /card/231: sign in, land on the card.
@@ -83,6 +99,7 @@ async function ctx() {
   await page.waitForTimeout(2500);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'a1-signed-out.png') });
   check(page.url() === ORIGIN + '/card/231', 'signed out: URL is still /card/231 at the sign-in screen (' + page.url() + ')');
+  await mainArea(page, 'signed out');
   await page.locator('.main-content').getByRole('button', { name: 'Sign In' }).click();
   await page.getByText(/Other (login methods|ways to sign in)/).click();
   await page.waitForTimeout(400);
@@ -92,6 +109,7 @@ async function ctx() {
   await modal.waitFor({ timeout: 10000 });
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'a2-card-open.png') });
   check(await modal.locator('.board-card-number').innerText() === '#231', 'after sign-in: card #231 detail is open');
+  check(await page.locator('main .board-card-modal').count() === 1, 'the open card is inside the main area');
   check(/Card two-three-one/.test(await modal.innerText()), 'after sign-in: it is the right card (title matches)');
   check(await page.locator('.board-view, .board-columns, [class*="board"]').first().isVisible(), 'the board holding the card is open behind it');
   check(page.url() === ORIGIN + '/card/231', 'URL stays /card/231 while the card is open');
@@ -140,6 +158,99 @@ async function ctx() {
   check(/Card #999 doesn't exist, or this account can't see it/.test(txt), 'missing card: clear message shown (' + txt.split('\n')[0] + ')');
   check(await page.locator('.board-card-modal').count() === 0, 'missing card: no board or card opened');
   check(new URL(page.url()).pathname === '/', 'missing card: address bar reset to /');
+  await mainArea(page, 'signed in');
+  await c.close();
+}
+
+// 4. The pop-ups with the keyboard only: it stays inside, and goes back where it came from.
+{
+  const c = await ctx();
+  await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
+  const page = await c.newPage();
+  const dialog = (name) => page.getByRole('dialog', { name, exact: true });
+  const inside = (name) => dialog(name).evaluate(el => el.contains(document.activeElement));
+  const focusedText = () => page.evaluate(() => document.activeElement.textContent.trim());
+  const stays = async (name) => { for (const key of ['Tab', 'Shift+Tab']) for (let i = 0; i < 45; i++) { await page.keyboard.press(key); if (!await inside(name)) return false; } return true; };
+  await page.goto(ORIGIN + '/');
+  for (const [button, name] of [['Settings', 'User Settings'], ['Labels', 'Manage Labels'], ['+ Add List', 'Create New List']]) {
+    await page.getByRole('button', { name: button }).first().focus();
+    await page.keyboard.press('Enter');
+    await dialog(name).waitFor();
+    check(await inside(name) && await stays(name), name + ': the keyboard starts and stays inside');
+    await page.keyboard.press('Escape');
+    check(await dialog(name).count() === 0 && (await focusedText()).includes(button), name + ': Escape closes it, back at its button');
+  }
+  await page.getByRole('button', { name: 'Morning routine' }).focus();
+  await page.keyboard.press('Enter');
+  await dialog('Morning routine').getByRole('button', { name: '+ Add Task' }).focus();
+  await page.keyboard.press('Enter');
+  await dialog('Add New Task').waitFor();
+  await page.keyboard.type('Water the plants');
+  check(await page.evaluate(() => document.activeElement.value) === 'Water the plants', 'typing in a form over a list keeps the cursor');
+  check(await stays('Add New Task'), 'a form over a list: the keyboard stays in the form');
+  await page.mouse.click(5, 300);
+  await page.waitForTimeout(200);
+  check(await dialog('Add New Task').count() === 0 && await dialog('Morning routine').isVisible(), 'a click beside the form closes the form, not the list');
+  check(await focusedText() === '+ Add Task', 'and leads back to + Add Task');
+  await page.goto(ORIGIN + '/card/231');
+  await dialog('Card #231: Card two-three-one').waitFor();
+  check(await stays('Card #231: Card two-three-one'), 'a card over its board: the keyboard stays in the card');
+  await page.keyboard.press('Escape');
+  check(await inside('Fleet board') && await stays('Fleet board'), 'closing the card leads to the board');
+  await page.goto(ORIGIN + '/');
+  await page.getByRole('button', { name: 'Fleet board' }).focus();
+  await page.keyboard.press('Enter');
+  const link = page.getByRole('link', { name: 'Some other card' });
+  await link.focus();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'd-card-focus.png') });
+  await page.keyboard.press('Enter');
+  await dialog('Card #12: Some other card').waitFor();
+  check(true, 'a board and a card on it open with Enter');
+  await page.keyboard.press('Escape');
+  check(await focusedText() === 'Some other card', 'Escape leads back to that card');
+  await page.keyboard.press('Escape');
+  check(await focusedText() === 'Fleet board', 'and then to the board on the dashboard');
+  await c.close();
+}
+
+// 5. A card is still dragged by its title, and Ctrl+click opens it in a tab of its own.
+{
+  const c = await ctx();
+  await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
+  const moves = [];
+  // Not a glob: Playwright 1.49, which CI has, matches '7**' only up to the next slash.
+  await c.route(/\/api\/boards\/7(\/|$)/, async (route) => {
+    const q = route.request();
+    if (q.method() !== 'GET') { moves.push(q.method() + ' ' + q.url() + ' ' + q.postData()); return route.fulfill({ json: {} }); }
+    const r = await route.fetch(); const body = await r.json();
+    return route.fulfill({ json: body.columns ? { ...body, access: 'write' } : body });
+  });
+  const page = await c.newPage();
+  await page.goto(ORIGIN + '/list/7');
+  const link = page.getByRole('link', { name: 'Some other card' });
+  await link.waitFor();
+  await link.dragTo(page.locator('.board-column').nth(1));
+  await page.waitForTimeout(500);
+  check(moves.length === 1 && /cards\/12/.test(moves[0]), 'dragging a card by its title moves it (' + moves + ')');
+  // Shift+F10 or the menu key sends this event; a headless browser does not.
+  const atFocus = () => page.evaluate(() => document.activeElement.textContent.trim());
+  await link.focus(); await link.dispatchEvent('contextmenu', { clientX: 200, clientY: 300 });
+  const first = await atFocus(); await page.keyboard.press('ArrowDown'); const second = await atFocus(); await page.keyboard.press('ArrowUp');
+  check(first === 'Move to Doing' && second === 'Open card' && await atFocus() === first, 'the menu takes the keyboard: ' + first + ', ' + second);
+  await page.keyboard.press('Escape');
+  check(await page.getByRole('menu').count() === 0 && await atFocus() === 'Some other card', 'Escape closes only the menu, back at the card');
+  await link.dispatchEvent('contextmenu', { clientX: 200, clientY: 300 });
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  check(moves.length === 2 && moves[1] === moves[0] && await atFocus() === 'Some other card', 'Move to ... with Enter moves the card, and the keyboard is on it');
+  await page.keyboard.press('Enter');
+  check(await page.getByRole('combobox', { name: 'Move to column' }).isVisible(), 'an open card has its column chooser too');
+  await page.keyboard.press('Escape');
+  const [tab] = await Promise.all([c.waitForEvent('page'), link.click({ modifiers: ['ControlOrMeta'] })]);
+  await tab.waitForURL('**/card/12', { timeout: 10000 }).catch(() => {}); // it starts as about:blank
+  check(tab.url() === ORIGIN + '/card/12' && await page.locator('.board-card-modal').count() === 0, 'Ctrl+click opens the card in its own tab only');
   await c.close();
 }
 

@@ -70,9 +70,9 @@ function AppContent() {
 
   if (view === 'server-unreachable') {
     return (
-      <div className="app">
+      <main className="app">
         <ServerUnreachable onRetry={retryConnection} />
-      </div>
+      </main>
     );
   }
 
@@ -81,17 +81,17 @@ function AppContent() {
   // during the JWT exchange, which is the defect AuthRestoreGate was extracted
   // to fix for mail on 2026-08-17.
   if (view === 'restore-gate') {
-    return <AuthRestoreGate />;
+    return <main><AuthRestoreGate /></main>;
   }
 
   if (view === 'loading') {
     return (
-      <div className="app">
+      <main className="app">
         <div className="loading">
           <div className="spinner"></div>
           <p>Loading...</p>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -114,7 +114,7 @@ function AppContent() {
     };
 
     return (
-      <div className="app">
+      <main className="app">
         <div className="loading">
           <SignerRecovery
             error={signerError}
@@ -123,7 +123,7 @@ function AppContent() {
             retrying={retrying}
           />
         </div>
-      </div>
+      </main>
     );
   }
 

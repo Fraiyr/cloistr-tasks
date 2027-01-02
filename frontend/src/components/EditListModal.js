@@ -5,6 +5,7 @@ import { publicBoardUrl } from '../lib/publicBoard';
 import { copyText } from '../lib/cardLink';
 import { isListOwner } from '../lib/accessHelpers';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 
 const getDefaultColor = () => {
   const v = getComputedStyle(document.documentElement).getPropertyValue('--cloistr-primary').trim();
@@ -29,6 +30,7 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
   const [loading, setLoading] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
+  const dialog = useDialog('Edit List');
   useEscapeKey(onClose);
 
   // A board stays a board: its cards have no place in a task list.
@@ -86,8 +88,8 @@ function EditListModal({ list, onClose, onSave, onDelete, apiCall, user }) {
   ];
 
   return (
-    <div className="modal-overlay" onClick={onClose} style={{ zIndex: 1100 }}>
-      <div className="modal large" onClick={e => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)} style={{ zIndex: 1100 }}>
+      <div className="modal large" {...dialog} onClick={e => e.stopPropagation()}>
         <h3>Edit List</h3>
         
         <form onSubmit={handleSubmit}>

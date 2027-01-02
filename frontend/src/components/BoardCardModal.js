@@ -3,6 +3,7 @@ import renderMarkdown from '../lib/renderMarkdown';
 import { cardUrl, copyText } from '../lib/cardLink';
 import { commentAuthor, formatPubkey, parsePubkeyInput } from '../lib/pubkeyDisplay';
 import { useEscapeKey } from '../lib/escapeKey';
+import { DialogBox, useDialog, onBackdrop } from '../lib/dialog';
 import CardLinks from './CardLinks';
 
 // The author's name comes from the key that signed in to post the comment.
@@ -82,6 +83,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
     loadChecklist();
   }, [loadComments, loadChecklist]);
 
+  const dialog = useDialog('Card #' + card.id + ': ' + card.title);
   useEscapeKey(() => {
     if (expandedCommentId) setExpandedCommentId(null);
     else if (descriptionExpanded) setDescriptionExpanded(false);
@@ -327,8 +329,8 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
   const currentColumn = columns.find(c => c.id === card.column_id);
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal large board-card-modal" onClick={e => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+      <div className="modal large board-card-modal" {...dialog} onClick={e => e.stopPropagation()}>
         {/* Title */}
         <div className="board-card-modal-header">
           {canWrite ? (
@@ -370,7 +372,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
             {canWrite ? (
               descriptionExpanded ? (
                 <div className="board-card-desc-expanded-overlay" onClick={() => setDescriptionExpanded(false)}>
-                  <div className="board-card-desc-expanded" onClick={e => e.stopPropagation()}>
+                  <DialogBox label="Description" className="board-card-desc-expanded" onClick={e => e.stopPropagation()}>
                     <textarea
                       value={description}
                       onChange={e => { setDescription(e.target.value); setDirty(true); }}
@@ -383,7 +385,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
                     >
                       Collapse
                     </button>
-                  </div>
+                  </DialogBox>
                 </div>
               ) : (
                 <textarea
@@ -480,6 +482,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
               <div className="board-card-field">
                 <label>Move to Column</label>
                 <select
+                  aria-label="Move to column"
                   value={card.column_id}
                   onChange={e => handleMove(e.target.value)}
                 >
@@ -754,7 +757,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
           className="board-card-desc-expanded-overlay"
           onClick={() => setDescriptionExpanded(false)}
         >
-          <div
+          <DialogBox label="Description"
             className="board-card-desc-expanded"
             onClick={e => e.stopPropagation()}
           >
@@ -765,7 +768,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
             >
               Close
             </button>
-          </div>
+          </DialogBox>
         </div>
       )}
 
@@ -778,7 +781,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
             className="board-card-desc-expanded-overlay"
             onClick={() => setExpandedCommentId(null)}
           >
-            <div
+            <DialogBox label="Comment"
               className="board-card-desc-expanded"
               onClick={e => e.stopPropagation()}
             >
@@ -793,7 +796,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
               >
                 Close
               </button>
-            </div>
+            </DialogBox>
           </div>
         );
       })()}

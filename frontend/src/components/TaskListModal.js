@@ -6,6 +6,7 @@ import EditListModal from './EditListModal';
 import DragDropList from './DragDropList';
 import { canAdminList, canWriteList } from '../lib/accessHelpers';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 import { localToday } from '../lib/taskHelpers';
 import { SORTS, GROUPS, sortTasks, groupTasks, whyNoDragging, loadView, saveView } from '../lib/listView';
 
@@ -24,6 +25,7 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
   // A task clicked on the dashboard opens once the list has loaded.
   const pendingTemplateId = useRef(initialTemplateId);
 
+  const dialog = useDialog(list.name);
   useEscapeKey(onClose);
 
   useEffect(() => {
@@ -129,8 +131,8 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
 
   if (loading) {
     return (
-      <div className="modal-overlay" onClick={onClose}>
-        <div className="modal large" onClick={e => e.stopPropagation()}>
+      <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+        <div className="modal large" {...dialog} onClick={e => e.stopPropagation()}>
           <div className="loading">
             <div className="spinner"></div>
             <p>Loading tasks...</p>
@@ -142,8 +144,8 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
 
   if (error) {
     return (
-      <div className="modal-overlay" onClick={onClose}>
-        <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+        <div className="modal" {...dialog} onClick={e => e.stopPropagation()}>
           <h3>Error</h3>
           <p>{error}</p>
           <div className="modal-actions">
@@ -194,8 +196,8 @@ function TaskListModal({ list, onClose, apiCall, user, onTasksUpdated, onDelete,
   const covered = showAddTask || selectedTask || showEditList;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal large" style={covered ? { display: 'none' } : undefined} onClick={e => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+      <div className="modal large" {...dialog} style={covered ? { display: 'none' } : undefined} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <div className="list-info">
             <div 

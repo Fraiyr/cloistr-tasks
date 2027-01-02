@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import IconPicker from './IconPicker';
 import { useEscapeKey } from '../lib/escapeKey';
+import { useDialog, onBackdrop } from '../lib/dialog';
 
 const getDefaultColor = () => {
   const v = getComputedStyle(document.documentElement).getPropertyValue('--cloistr-primary').trim();
@@ -21,6 +22,7 @@ function AddListModal({ onClose, onSave, apiCall }) {
   });
   const [loading, setLoading] = useState(false);
 
+  const dialog = useDialog('Create New List');
   useEscapeKey(onClose);
 
   const handleSubmit = async (e) => {
@@ -68,8 +70,8 @@ function AddListModal({ onClose, onSave, apiCall }) {
   ];
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal large" onClick={e => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={onBackdrop(onClose)}>
+      <div className="modal large" {...dialog} onClick={e => e.stopPropagation()}>
         <h3>Create New List</h3>
 
         <form onSubmit={handleSubmit}>
