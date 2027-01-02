@@ -126,7 +126,8 @@ async function sendOne(pool, sub, payload) {
         log.error('Failed to delete stale push subscription:', delError);
       });
     } else {
-      log.error('Push send failed:', error.message || error);
+      // Never the message: its words can be the other server's.
+      log.error(`Push send failed: ${error.statusCode ? `status ${error.statusCode}` : error.code || 'no status'}`);
     }
   }
 }
