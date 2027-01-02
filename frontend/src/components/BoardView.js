@@ -6,7 +6,7 @@ import DragDropList from './DragDropList';
 import EditListModal from './EditListModal';
 import { isListOwner, canAdminList, canWriteList } from '../lib/accessHelpers';
 import { formatPubkey } from '../lib/pubkeyDisplay';
-import { cardUrl, copyText, showCardInAddressBar } from '../lib/cardLink';
+import { cardPath, cardUrl, copyText, showCardInAddressBar } from '../lib/cardLink';
 import { priorityColor, dueLabel } from '../lib/cardFace';
 import { useEscapeKey } from '../lib/escapeKey';
 import { useDialog, onBackdrop } from '../lib/dialog';
@@ -289,7 +289,7 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
         body: JSON.stringify({ columnId: targetColumnId }),
       });
       if (response.ok) {
-        loadBoard();
+        await loadBoard();
       }
     } catch (err) {
       console.error('Error moving card:', err);
@@ -434,7 +434,18 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
               }}
               onClick={() => setSelectedCard({ ...card, _columnName: column.name })}
             >
-              <div className="board-card-title">{card.title}</div>
+              {/* A link, not a button: Firefox starts no drag on a button. */}
+              <a
+                className="board-card-title"
+                href={cardPath(card.id)}
+                draggable={false}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey || e.shiftKey) e.stopPropagation(); // the browser opens a tab
+                  else e.preventDefault(); // the card's onClick opens it here
+                }}
+              >
+                {card.title}
+              </a>
               <div className="board-card-meta">
                 {card.priority && card.priority <= 5 && (
                   <span
@@ -789,14 +800,18 @@ function BoardView({ list, onClose, apiCall, user, initialCardId, onInitialCardM
           anchorPoint={cardMenu.anchorPoint}
           onClose={cardMenu.close}
           items={[
-            ...columns
+            ...(canWrite ? columns : [])
               .filter(col => col.id !== contextCard._columnId)
               .map(col => ({
                 key: 'move-' + col.id,
                 label: 'Move to ' + col.name,
-                onClick: () => handleMoveCard(contextCard.id, col.id),
+                onClick: async () => {
+                  await handleMoveCard(contextCard.id, col.id);
+                  // The keyboard goes along with the card.
+                  requestAnimationFrame(() => document.querySelector(`.board-modal a[href="${cardPath(contextCard.id)}"]`)?.focus());
+                },
               })),
-            ...(columns.filter(col => col.id !== contextCard._columnId).length > 0
+            ...(canWrite && columns.filter(col => col.id !== contextCard._columnId).length > 0
               ? [{ key: 'sep-1', separator: true }]
               : []),
             {

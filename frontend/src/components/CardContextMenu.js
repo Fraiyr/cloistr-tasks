@@ -24,6 +24,9 @@ export function useCardContextMenu() {
 
 export function CardContextMenu({ items, anchorPoint, onClose }) {
   const ref = useRef(null);
+  const from = useRef(document.activeElement); // it mounts as it opens
+  const back = () => { if (from.current?.isConnected) from.current.focus({ preventScroll: true }); };
+  const close = () => { back(); onClose(); };
 
   useEffect(() => {
     if (!anchorPoint) return;
@@ -33,7 +36,18 @@ export function CardContextMenu({ items, anchorPoint, onClose }) {
     document.addEventListener('mousedown', handleClick, true);
     return () => document.removeEventListener('mousedown', handleClick, true);
   }, [anchorPoint, onClose]);
-  useEscapeKey(onClose, !!anchorPoint);
+  useEscapeKey(close, !!anchorPoint);
+
+  useEffect(() => { ref.current?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }); }, [anchorPoint]);
+  const onKeyDown = (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.key === 'Tab') close();
+    if (!step && e.key !== 'Tab') return;
+    e.preventDefault();
+    if (!step) return;
+    const all = [...ref.current.querySelectorAll('button:not(:disabled)')];
+    all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+  };
 
   useEffect(() => {
     // Clamp to viewport edges.
@@ -57,6 +71,8 @@ export function CardContextMenu({ items, anchorPoint, onClose }) {
       ref={ref}
       className="card-context-menu"
       role="menu"
+      aria-label="Card"
+      onKeyDown={onKeyDown}
       style={{ left: anchorPoint.x, top: anchorPoint.y }}
     >
       {items.map(item =>
@@ -68,7 +84,7 @@ export function CardContextMenu({ items, anchorPoint, onClose }) {
             role="menuitem"
             className={'card-context-menu-item' + (item.danger ? ' danger' : '')}
             disabled={item.disabled}
-            onClick={() => { item.onClick(); onClose(); }}
+            onClick={() => { back(); item.onClick(); onClose(); }}
           >
             {item.label}
           </button>

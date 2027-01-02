@@ -489,7 +489,8 @@ function AuthenticatedApp() {
                         {list.icon || list.name.charAt(0).toUpperCase()}
                       </div>
                       <div>
-                        <h3>{list.name}</h3>
+                        {/* The card's own onClick opens it; the button is for the keyboard. */}
+                        <h3><button type="button" className="task-name-button">{list.name}</button></h3>
                         <p className="list-description">{list.description}</p>
                         {isSharedList(list) && (
                           <span

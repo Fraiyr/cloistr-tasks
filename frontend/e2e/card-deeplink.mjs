@@ -181,7 +181,8 @@ async function mainArea(page, when) {
     await page.keyboard.press('Escape');
     check(await dialog(name).count() === 0 && (await focusedText()).includes(button), name + ': Escape closes it, back at its button');
   }
-  await page.getByRole('heading', { name: 'Morning routine' }).click();
+  await page.getByRole('button', { name: 'Morning routine' }).focus();
+  await page.keyboard.press('Enter');
   await dialog('Morning routine').getByRole('button', { name: '+ Add Task' }).focus();
   await page.keyboard.press('Enter');
   await dialog('Add New Task').waitFor();
@@ -197,6 +198,57 @@ async function mainArea(page, when) {
   check(await stays('Card #231: Card two-three-one'), 'a card over its board: the keyboard stays in the card');
   await page.keyboard.press('Escape');
   check(await inside('Fleet board') && await stays('Fleet board'), 'closing the card leads to the board');
+  await page.goto(ORIGIN + '/');
+  await page.getByRole('button', { name: 'Fleet board' }).focus();
+  await page.keyboard.press('Enter');
+  const link = page.getByRole('link', { name: 'Some other card' });
+  await link.focus();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'd-card-focus.png') });
+  await page.keyboard.press('Enter');
+  await dialog('Card #12: Some other card').waitFor();
+  check(true, 'a board and a card on it open with Enter');
+  await page.keyboard.press('Escape');
+  check(await focusedText() === 'Some other card', 'Escape leads back to that card');
+  await page.keyboard.press('Escape');
+  check(await focusedText() === 'Fleet board', 'and then to the board on the dashboard');
+  await c.close();
+}
+
+// 5. A card is still dragged by its title, and Ctrl+click opens it in a tab of its own.
+{
+  const c = await ctx();
+  await c.addInitScript(() => { localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('token_expiry', new Date(Date.now() + 864e5).toISOString()); });
+  const moves = [];
+  await c.route('**/api/boards/7**', async (route) => {
+    const q = route.request();
+    if (q.method() !== 'GET') { moves.push(q.method() + ' ' + q.url() + ' ' + q.postData()); return route.fulfill({ json: {} }); }
+    const r = await route.fetch(); const body = await r.json();
+    return route.fulfill({ json: body.columns ? { ...body, access: 'write' } : body });
+  });
+  const page = await c.newPage();
+  await page.goto(ORIGIN + '/list/7');
+  const link = page.getByRole('link', { name: 'Some other card' });
+  await link.waitFor();
+  await link.dragTo(page.locator('.board-column').nth(1));
+  await page.waitForTimeout(500);
+  check(moves.length === 1 && /cards\/12/.test(moves[0]), 'dragging a card by its title moves it (' + moves + ')');
+  // Shift+F10 or the menu key sends this event; a headless browser does not.
+  const atFocus = () => page.evaluate(() => document.activeElement.textContent.trim());
+  await link.focus(); await link.dispatchEvent('contextmenu', { clientX: 200, clientY: 300 });
+  const first = await atFocus(); await page.keyboard.press('ArrowDown'); const second = await atFocus(); await page.keyboard.press('ArrowUp');
+  check(first === 'Move to Doing' && second === 'Open card' && await atFocus() === first, 'the menu takes the keyboard: ' + first + ', ' + second);
+  await page.keyboard.press('Escape');
+  check(await page.getByRole('menu').count() === 0 && await atFocus() === 'Some other card', 'Escape closes only the menu, back at the card');
+  await link.dispatchEvent('contextmenu', { clientX: 200, clientY: 300 });
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  check(moves.length === 2 && moves[1] === moves[0] && await atFocus() === 'Some other card', 'Move to ... with Enter moves the card, and the keyboard is on it');
+  await page.keyboard.press('Enter');
+  check(await page.getByRole('combobox', { name: 'Move to column' }).isVisible(), 'an open card has its column chooser too');
+  await page.keyboard.press('Escape');
+  const [tab] = await Promise.all([c.waitForEvent('page'), link.click({ modifiers: ['ControlOrMeta'] })]);
+  check(tab.url() === ORIGIN + '/card/12' && await page.locator('.board-card-modal').count() === 0, 'Ctrl+click opens the card in its own tab only');
   await c.close();
 }
 

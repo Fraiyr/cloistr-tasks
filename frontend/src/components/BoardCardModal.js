@@ -482,6 +482,7 @@ function BoardCardModal({ card, columns, listId, access, boardTags, apiCall, use
               <div className="board-card-field">
                 <label>Move to Column</label>
                 <select
+                  aria-label="Move to column"
                   value={card.column_id}
                   onChange={e => handleMove(e.target.value)}
                 >
